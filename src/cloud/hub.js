@@ -1,0 +1,149 @@
+// KẺNG BBQ TỔNG bản Cloudflare Pages Functions + Supabase Postgres. Nghiệp vụ giống server.js (chạy trên máy), chỉ đổi cách chạy:
+// Request/Response thay http, Postgres thay SQLite (bảng hub_*), bcrypt băm trong Postgres, Web Crypto cho SSO/TOTP.
+import { signSso, newSecret, totpOk, otpUri, randomHex } from './crypto.js';
+import { SITES } from './sites.js';
+
+class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+const bad = (m, s = 400) => new HttpError(s, m);
+const str = (v, name, max = 100, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw bad(`Thiếu ${name}`); if (s.length > max) throw bad(`${name} quá dài`); return s; };
+const SITE_ROLES = { khachhang: ['cskh'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader'] };
+const MGR_ROLE = { kiemkho: 'quanly', taichinh: 'quanly' };
+const USERNAME = /^[a-z0-9._-]{3,30}$/;
+const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong Postgres: Worker gói Free chỉ có 10ms CPU
+const fails = new Map(); // shortcut: đếm đăng nhập sai trong RAM từng isolate Cloudflare, mất khi bị thu hồi; muốn chặt hơn thì bật Rate limiting của Cloudflare
+
+export async function handle(request, { env, db, assets, sites = SITES }) {
+  const url = new URL(request.url), P = url.pathname, M = request.method, syncSecret = env.SYNC_SECRET || '', demo = env.DEMO === '1';
+  if (!P.startsWith('/api/')) return assets ? assets(request) : new Response('Không tìm thấy', { status: 404 });
+  const json = (status, data, headers = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+  const cookie = (request.headers.get('cookie') || '').split(';').map(s => s.trim().split('=')).find(x => x[0] === 'sid_hub')?.slice(1).join('=');
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  const allBranches = () => db.all('select id, name, address, active from hub_branches order by id');
+  const syncSite = id => { const s = sites.find(x => x.id === id && x.sync_url); if (!s) throw bad('Trang này chưa cấu hình đồng bộ'); return s; };
+  const grantsOf = async id => (await db.all('select site from hub_grants where user_id = ?', id)).map(r => r.site);
+
+  async function push(siteId, account) {
+    const s = syncSite(siteId);
+    if (!syncSecret) throw bad('Chưa cài khóa bí mật SYNC_SECRET cho trang tổng', 503);
+    let res; try {
+      res = await fetch(s.sync_url.replace(/\/$/, '') + '/internal/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sync-Secret': syncSecret }, body: JSON.stringify({ branches: await allBranches(), account }), signal: AbortSignal.timeout(8000) });
+    } catch { throw bad(`Không kết nối được tới ${s.name}. Hãy kiểm tra trang đó đang chạy rồi thử lại.`, 502); }
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw bad(`${s.name} từ chối: ${d.error || res.status}`, res.status === 403 || res.status === 503 ? 502 : 400);
+  }
+  const pushOthers = async () => { for (const s of sites) if (s.sync_url && s.id !== 'nhansu') await push(s.id).catch(() => {}); };
+
+  async function saveAccount(body) {
+    const site = str(body.site || 'nhansu', 'trang', 40); syncSite(site); const role = (SITE_ROLES[site] || []).includes(body.role) ? body.role : '';
+    if (['kiemkho', 'taichinh'].includes(site) && !role) throw bad('Hãy chọn vai trò');
+    if (['kiemkho', 'taichinh'].includes(site) && role !== 'quanly' && !body.branch_id) throw bad('Leader và nhân viên phải thuộc một chi nhánh');
+    const username = str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), active = body.active === false ? 0 : 1, password = String(body.password ?? '');
+    if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, . _ -');
+    const branchId = body.branch_id ? Number(body.branch_id) : null; if (branchId && !await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
+    const old = await db.get('select * from hub_accounts where site = ? and username = ?', site, username);
+    if (!old && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
+    if (password && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
+    await push(site, { username, name, password: password || undefined, branch_id: branchId, active: !!active, role }); // trang con nhận được rồi mới lưu ở trang tổng
+    if (old) await db.run('update hub_accounts set name = ?, branch_id = ?, active = ?, role = ? where id = ?', name, branchId, active, role, old.id);
+    else await db.run('insert into hub_accounts (site, username, name, branch_id, active, role) values (?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role);
+  }
+  const managers = async () => { const list = await db.all("select id, username, name, active, branch_id from hub_users where kind = 'manager' order by name"); return Promise.all(list.map(async m => ({ ...m, sites: await grantsOf(m.id), branch_name: (await db.get('select name from hub_branches where id = ?', m.branch_id))?.name || '' }))); };
+  async function saveManager(body) {
+    const id = Number(body.id) || 0, old = id ? await db.get("select * from hub_users where id = ? and kind = 'manager'", id) : null; if (id && !old) throw bad('Không tìm thấy quản lý', 404);
+    const username = old ? old.username : str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), password = String(body.password ?? ''), active = body.active === false ? 0 : 1;
+    if (!USERNAME.test(username) || ['admin', 'tong'].includes(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chữ không dấu, số, . _ -; không dùng "admin" hay "tong"');
+    if (!old && await db.get('select 1 from hub_users where username = ?', username)) throw bad('Đã có người dùng tên đăng nhập này');
+    if ((!old || password) && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
+    const branchId = Number(body.branch_id) || 0; if (!await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Hãy chọn một chi nhánh đang hoạt động');
+    const want = [...new Set(Array.isArray(body.sites) ? body.sites : [])], had = old ? await grantsOf(old.id) : [];
+    if (!want.length) throw bad('Hãy chọn ít nhất một trang cho quản lý');
+    for (const x of want) { syncSite(x); if (!password && !await db.get('select 1 from hub_accounts where site = ? and username = ?', x, username)) throw bad('Nhập mật khẩu để cấp thêm trang mới cho quản lý này'); }
+    for (const x of want) await saveAccount({ site: x, username, name, password: password || undefined, branch_id: branchId, active: !!active, role: MGR_ROLE[x] || '' });
+    for (const x of had.filter(h => !want.includes(h))) await saveAccount({ site: x, username, name, branch_id: branchId, active: false, role: MGR_ROLE[x] || '' }); // rút quyền: khóa tài khoản ở trang đó
+    let uid = id;
+    if (old) { await db.run('update hub_users set name = ?, branch_id = ?, active = ? where id = ?', name, branchId, active, id); if (password) await db.run(`update hub_users set pass = ${HASH} where id = ?`, password, id); }
+    else uid = await db.insert(`insert into hub_users (username, name, pass, kind, branch_id, active) values (?, ?, ${HASH}, 'manager', ?, ?)`, username, name, password, branchId, active);
+    await db.tx(async t => { await t.run('delete from hub_grants where user_id = ?', uid); for (const x of want) await t.run('insert into hub_grants values (?, ?)', uid, x); });
+    if (password || !active) await db.run('delete from hub_sessions where user_id = ?', uid);
+    return uid;
+  }
+
+  try {
+    let body = {};
+    if (M === 'POST') {
+      const origin = request.headers.get('origin'); if (origin && new URL(origin).host !== url.host) throw bad('Nguồn gửi không hợp lệ', 403);
+      const text = await request.text(); if (text.length > 20e3) throw bad('Dữ liệu quá lớn', 413);
+      try { body = JSON.parse(text || '{}'); } catch { throw bad('Dữ liệu gửi lên không đúng'); }
+    }
+    if (P === '/api/login' && M === 'POST') {
+      const name = String(body.username ?? '').trim().toLowerCase(), f = fails.get(name);
+      if (f && f.n >= 5 && f.until > Date.now()) throw bad('Nhập sai quá nhiều lần, thử lại sau 1 phút', 429);
+      const fail = m => { fails.set(name, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 60_000 }); return bad(m, 401); };
+      const u = await db.get('select id, active, totp, (pass = extensions.crypt(?, pass)) as ok from hub_users where username = ?', String(body.password ?? ''), name);
+      if (!u || !u.active || !u.ok) throw fail('Sai tên đăng nhập hoặc mật khẩu');
+      if (u.totp) {
+        if (!body.otp) return json(401, { error: 'Nhập mã xác thực 6 số từ app Authenticator', need_otp: true });
+        if (!await totpOk(u.totp, body.otp)) throw fail('Mã xác thực không đúng hoặc đã hết hạn');
+      }
+      fails.delete(name);
+      const token = randomHex(24); await db.run('insert into hub_sessions (token, user_id) values (?, ?)', token, u.id);
+      return json(200, { ok: true }, { 'Set-Cookie': `sid_hub=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure}` });
+    }
+    if (P === '/api/logout' && M === 'POST') { if (cookie) await db.run('delete from hub_sessions where token = ?', cookie); return json(200, { ok: true }, { 'Set-Cookie': `sid_hub=; HttpOnly; Path=/; Max-Age=0${secure}` }); }
+    const user = cookie && await db.get("select u.id, u.username, u.name, u.kind, u.branch_id, (u.totp <> '') as otp from hub_sessions s join hub_users u on u.id = s.user_id where s.token = ? and u.active = 1", cookie);
+    if (!user) return json(401, { error: 'Vui lòng đăng nhập', hint: demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '' });
+    const mgr = user.kind === 'manager', granted = mgr ? await grantsOf(user.id) : null;
+    if (mgr && !['/api/me', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
+    if (P === '/api/me' && M === 'GET') return json(200, { user, sites: sites.filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url })) });
+    if (P === '/api/sso' && M === 'POST') {
+      const s = sites.find(x => x.id === body.site && (!mgr || granted.includes(x.id))); if (!s) throw bad('Không tìm thấy trang này', 404);
+      if (!syncSecret) throw bad('Chưa cài khóa bí mật SYNC_SECRET cho trang tổng', 503);
+      return json(200, { url: s.url.replace(/\/$/, '') + '/sso?code=' + encodeURIComponent(await signSso(syncSecret, s.id, mgr ? user.username : '')) });
+    }
+    if (P === '/api/totp/setup' && M === 'POST') { const k = newSecret(); await db.run('update hub_users set totp_new = ? where id = ?', k, user.id); return json(200, { secret: k, uri: otpUri(k, user.username) }); }
+    if (P === '/api/totp/enable' && M === 'POST') {
+      const u = await db.get('select totp_new from hub_users where id = ?', user.id); if (!u.totp_new) throw bad('Hãy bấm "Bật xác thực 2 bước" trước');
+      if (!await totpOk(u.totp_new, body.code)) throw bad('Mã chưa đúng. Kiểm tra giờ trên điện thoại rồi thử lại');
+      await db.run("update hub_users set totp = totp_new, totp_new = '' where id = ?", user.id); return json(200, { ok: true });
+    }
+    if (P === '/api/totp/disable' && M === 'POST') {
+      const u = await db.get('select totp, (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.password ?? ''), user.id); if (!u.totp) throw bad('Chưa bật xác thực 2 bước');
+      if (!u.ok || !await totpOk(u.totp, body.code)) throw bad('Sai mật khẩu hoặc mã xác thực', 403);
+      await db.run("update hub_users set totp = '' where id = ?", user.id); return json(200, { ok: true });
+    }
+    if (P === '/api/managers' && M === 'GET') return json(200, await managers());
+    if (P === '/api/managers' && M === 'POST') return json(200, { id: await saveManager(body) });
+    if (P === '/api/branches' && M === 'GET') return json(200, await allBranches());
+    if (P === '/api/branches' && M === 'POST') {
+      const name = str(body.name, 'tên chi nhánh', 80), address = str(body.address, 'địa chỉ', 200, false), active = body.active === false ? 0 : 1;
+      if (await db.get('select 1 from hub_branches where name = ? and id <> ?', name, Number(body.id) || 0)) throw bad('Đã có chi nhánh trùng tên');
+      let id = Number(body.id) || 0;
+      if (id) { const old = await db.get('select * from hub_branches where id = ?', id); if (!old) throw bad('Không tìm thấy chi nhánh', 404); await db.run('update hub_branches set name = ?, address = ?, active = ? where id = ?', name, address, active, id);
+        try { await push('nhansu'); } catch (e) { await db.run('update hub_branches set name = ?, address = ?, active = ? where id = ?', old.name, old.address, old.active, id); throw e; } await pushOthers(); }
+      else { id = await db.insert('insert into hub_branches (name, address, active) values (?, ?, ?)', name, address, active);
+        try { await push('nhansu'); } catch (e) { await db.run('delete from hub_branches where id = ?', id); throw e; } await pushOthers(); }
+      return json(200, { id });
+    }
+    if (P === '/api/dashboard' && M === 'GET') {
+      const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 90), bp = url.searchParams.get('branch'), hq = bp === 'kho', branch = hq ? 0 : Number(bp) || 0;
+      const list = sites.filter(s => s.summary_url && (s.scope === 'hq' ? hq || !branch : !hq));
+      const got = await Promise.all(list.map(async s => {
+        const head = { id: s.id, name: s.name, icon: s.icon, url: s.url };
+        if (!syncSecret) return { ...head, ok: false, error: 'Chưa cài khóa bí mật SYNC_SECRET cho trang tổng' };
+        try {
+          const r = await fetch(s.summary_url.replace(/\/$/, '') + '/internal/summary?days=' + days + '&branch=' + branch, { headers: { 'X-Sync-Secret': syncSecret }, signal: AbortSignal.timeout(8000) });
+          const d = await r.json().catch(() => ({})); if (!r.ok) return { ...head, ok: false, error: d.error || 'Lỗi ' + r.status };
+          return { ...head, ok: true, data: d };
+        } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
+      }));
+      return json(200, { at: new Date().toISOString(), days, branch: hq ? 'kho' : branch, branches: (await allBranches()).filter(b => b.active), sites: got });
+    }
+    if (P === '/api/accounts' && M === 'GET') return json(200, await db.all('select a.*, b.name branch_name from hub_accounts a left join hub_branches b on b.id = a.branch_id order by a.site, a.name'));
+    if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(200, { ok: true }); }
+    if (P === '/api/sync' && M === 'POST') { const id = str(body.site || 'nhansu', 'trang', 40); await push(id); if (id === 'nhansu') await pushOthers(); return json(200, { ok: true }); }
+    return json(404, { error: 'Không tìm thấy' });
+  } catch (e) {
+    if (e instanceof HttpError) return json(e.status, { error: e.message });
+    console.error(e); return json(500, { error: 'Lỗi máy chủ', code: String(e?.code ?? e?.name ?? '').slice(0, 40) });
+  }
+}

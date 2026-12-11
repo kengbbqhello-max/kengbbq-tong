@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KẺNG BBQ TỔNG</title>
+<link rel="icon" href="/logo.png">
+<meta name="theme-color" content="#47382b">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/nv.css">
+<style>
+  .hub { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
+  .hub-top { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 24px; background: var(--grad); color: #fff; box-shadow: var(--shadow-lg); flex-wrap: wrap; }
+  .hub-top .brand b { font-size: 1.15rem; } .hub-top .who { margin-left: auto; text-align: right; font-size: .85rem; color: var(--cream); }
+  .hub-nav { display: flex; gap: 6px; margin: 18px 0 0; flex-wrap: wrap; }
+  .hub-nav a { text-decoration: none; padding: 9px 16px; border-radius: 14px; font-weight: 600; color: var(--brown-700); background: rgba(255, 255, 255, .6); border: 1px solid var(--line); }
+  .hub-nav a.on { background: var(--grad-btn); color: #fff; border-color: transparent; }
+  .hub h1 { margin: 26px 0 6px; } .hub .lead { color: var(--muted); margin: 0 0 22px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .site-card { display: flex; flex-direction: column; gap: 14px; padding: 24px; border-radius: 26px; text-decoration: none; color: var(--text); background: linear-gradient(180deg, #fff, var(--fill)); border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 #fff, var(--shadow); transition: transform .15s, box-shadow .15s; }
+  .site-card:hover { transform: translateY(-3px); box-shadow: inset 0 1px 0 #fff, var(--shadow-lg); }
+  .site-card .gi { font-size: 1.7rem; color: var(--brown-600); align-self: flex-start; }
+  .site-card b { font-size: 1.2rem; color: var(--brown-900); } .site-card span { color: var(--muted); font-size: .9rem; }
+  .site-card .go { margin-top: auto; color: var(--flame-700); font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
+  .soon { border-style: dashed; background: transparent; box-shadow: none; opacity: .7; pointer-events: none; }
+  .note { margin-top: 26px; display: flex; gap: 10px; align-items: flex-start; }
+  .hub .card { margin-bottom: 18px; }
+  .hub.wide { max-width: 1280px; }
+  .site-card.pin { background: var(--grad); color: #fff; border-color: transparent; } .site-card.pin b, .site-card.pin span, .site-card.pin .gi, .site-card.pin .go { color: #fff; }
+  .db-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0 14px; position: sticky; top: 0; z-index: 5; padding: 10px 0; background: var(--bg); }
+  .db-bar select, .db-bar .tabs { width: auto; } .db-bar .upd { margin-left: auto; color: var(--muted); font-size: .85rem; }
+  .db-alerts { border-left: 5px solid var(--flame-700); } .db-alerts li { margin: 4px 0; } .db-alerts .bad { color: #b42318; font-weight: 700; }
+  .db-sec { margin-bottom: 26px; } .db-sec > h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; } .db-sec > h2 .sp { margin-left: auto; display: flex; gap: 6px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .kpi { padding: 14px 16px; border-radius: 18px; background: linear-gradient(180deg, #fff, var(--fill)); border: 1px solid var(--line); } .kpi small { display: block; color: var(--muted); font-weight: 600; font-size: .78rem; } .kpi b { font-size: 1.4rem; color: var(--brown-900, #3a2a1d); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; } .charts .card, .tbls .card { margin: 0; } .charts h3, .tbls h3 { margin: 0 0 8px; font-size: .95rem; }
+  .tbls { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; } .tbls .table-wrap { max-height: 300px; overflow: auto; } .tbls .wide { grid-column: 1 / -1; } .tbls .wide .table-wrap { max-height: none; } .tbls .wide table { width: 100%; } .more { margin-top: 8px; }
+  svg.ch { width: 100%; height: auto; display: block; } svg.ch text { font-size: 10px; fill: var(--muted); } .lg { display: flex; gap: 12px; font-size: .78rem; color: var(--muted); margin-top: 4px; } .lg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; }
+  @media print { .hub-top, .hub-nav, .db-bar, .sp { display: none !important; } .hub { max-width: none; padding: 0; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { ic, gi } from '/icons.js';
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toast = (msg, err) => { let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.append(t); } t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', err ? 6000 : 2500); };
+const api = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'Có lỗi xảy ra'), { status: r.status, hint: d.hint, need_otp: d.need_otp }); return d; };
+const safe = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
+function modal(html) { const d = document.createElement('dialog'); d.className = 'dlg-sm'; d.innerHTML = html; d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.close(); }); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d; }
+
+let me;
+async function start() {
+  try { me = await api('/api/me'); } catch (e) { return login(e.hint); }
+  const mgr = me.user.kind === 'manager';
+  if (mgr && me.sites.length === 1) { try { return void location.replace((await api('/api/sso', { site: me.sites[0].id })).url); } catch (e) { toast(e.message, true); } } // quản lý chỉ được một trang: vào thẳng, không hiện gì thêm
+  document.body.className = ''; $('#app').style.display = '';
+  const route = mgr ? 'trang' : (location.hash.replace(/^#\/?/, '') || 'trang');
+  const tab = (id, label) => `<a href="#/${id}" class="${route === id ? 'on' : ''}">${label}</a>`;
+  clearInterval(dbTimer);
+  $('#app').innerHTML = `<div class="hub ${route === 'dashboard' ? 'wide' : ''}"><div class="hub-top"><a class="brand" href="#/"><img src="/logo.png" alt="Logo Kẻng BBQ"><span><b>KẺNG BBQ TỔNG</b><small>Hệ thống quản lý chuỗi</small></span></a>
+      <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
+    <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh')}</nav><div id="page"></div></div>`;
+  if ($('#sec')) $('#sec').onclick = security;
+  $('#out').onclick = async () => { await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers }[route] || pageSites;
+  await page().catch(e => { $('#page').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; });
+}
+addEventListener('hashchange', start);
+// Đăng nhập một lần: bấm vào trang nào thì hub xin mã 30 giây rồi chuyển thẳng vào trang đó. Lỗi thì ở lại hub (link gốc vẫn dùng được bằng đăng nhập thường).
+document.addEventListener('click', safe(async e => {
+  const a = e.target.closest('[data-sso]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault(); location.href = (await api('/api/sso', { site: a.dataset.sso })).url;
+}));
+function security() {
+  const d = modal(`<h2>Bảo mật tài khoản</h2><div id="sb"></div><div class="row"><button type="button" data-close>Đóng</button></div>`), box = $('#sb', d);
+  const off = () => { box.innerHTML = `<p class="muted">Xác thực 2 bước đang <b>tắt</b>. Bật lên thì ngoài mật khẩu còn cần mã 6 số từ app Authenticator (Google Authenticator, Authy...) trên điện thoại. Nên bật vì tài khoản này vào được tất cả trang.</p><button class="primary" id="on">Bật xác thực 2 bước</button>`;
+    $('#on', d).onclick = safe(async () => { const k = await api('/api/totp/setup', {}); box.innerHTML = `<p>1. Trong app Authenticator chọn <b>Thêm tài khoản → Nhập khóa thiết lập</b>, gõ khóa này:</p><p><code style="font-size:1.05rem;word-break:break-all;user-select:all">${esc(k.secret)}</code></p><p class="muted">Loại khóa: theo thời gian. Hoặc mở <a href="${esc(k.uri)}">liên kết này</a> nếu điện thoại hỗ trợ.</p><p>2. Nhập mã 6 số app đang hiện:</p><p><input id="c" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></p><button class="primary" id="ok">Xác nhận và bật</button>`;
+      $('#ok', d).onclick = safe(async () => { await api('/api/totp/enable', { code: $('#c', d).value }); toast('Đã bật xác thực 2 bước'); d.close(); start(); }); }); };
+  const on = () => { box.innerHTML = `<p class="muted">Xác thực 2 bước đang <b>bật</b>. Tắt cần mật khẩu và mã 6 số hiện tại.</p><p><label>Mật khẩu</label><input id="pw" type="password" autocomplete="current-password"></p><p><label>Mã 6 số</label><input id="c" inputmode="numeric" maxlength="6"></p><button id="offb">Tắt xác thực 2 bước</button>`;
+    $('#offb', d).onclick = safe(async () => { await api('/api/totp/disable', { password: $('#pw', d).value, code: $('#c', d).value }); toast('Đã tắt xác thực 2 bước'); d.close(); start(); }); };
+  me.user.otp ? on() : off();
+}
+
+async function pageSites() {
+  $('#page').innerHTML = `<h1>Chọn trang quản trị</h1><p class="lead">Bấm vào trang nào là tự đăng nhập vào trang đó, không cần nhập lại mật khẩu.</p>
+    <div class="cards">${me.user.kind === 'manager' ? '' : `<a class="site-card pin" href="#/dashboard">${gi('chart')}<b>Dashboard Tổng</b><span>Số liệu thời gian thực của tất cả trang quản trị, biểu đồ và báo cáo.</span><span class="go">Xem dashboard ${ic('arrow')}</span></a>`}${me.sites.map(s => `<a class="site-card" href="${esc(s.url)}" data-sso="${esc(s.id)}">${gi(s.icon || 'store')}<b>${esc(s.name)}</b><span>${esc(s.desc)}</span><span class="go">Vào trang ${ic('arrow')}</span></a>`).join('')}
+      ${me.user.kind === 'manager' ? '' : `<div class="site-card soon">${gi('plus')}<b>Sắp có</b><span>Các trang quản trị khác của chuỗi sẽ xuất hiện ở đây.</span></div>`}</div>
+    ${me.user.kind === 'manager' ? '' : `<p class="muted note">${ic('key')} Tài khoản này vào thẳng được tất cả trang. Hãy bật xác thực 2 bước ở nút Bảo mật.</p>`}`;
+}
+
+// ---------- Dashboard Tổng: đọc /api/dashboard (hub gọi /internal/summary của từng trang con), tự làm mới mỗi 60 giây ----------
+let dbTimer, dbDays = 7, dbBranch = 0, dbHub = "";
+const fmtV = (v, f) => v === null || v === undefined || v === '' ? '—' : f === 'vnd' ? Number(v).toLocaleString('vi-VN') + ' đ' : f === '%' ? v + '%' : f === 'h' ? Number(v).toLocaleString('vi-VN') + ' giờ' : typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v);
+const cell = c => c && typeof c === 'object' ? fmtV(c.v, c.fmt) : c === null || c === '' ? '—' : esc(c);
+const COLORS = ['#8b5e3c', '#e08a3c', '#5b8a72'];
+function chartSvg(c) {
+  const W = 420, H = 190, L = 46, B = 28, T = 10, R = 8, n = c.labels.length, all = c.series.flatMap(s => s.data), max = Math.max(...all, 0) || 1, sx = i => L + (n === 1 ? (W - L - R) / 2 : (W - L - R) * (i + .5) / n), sy = v => T + (H - T - B) * (1 - v / max);
+  const short = v => v >= 1e6 ? (v / 1e6).toFixed(v % 1e6 ? 1 : 0) + 'tr' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v * 10) / 10);
+  const step = Math.ceil(n / 8), lab = i => { const s = String(c.labels[i]); return /^\d{4}-\d\d-\d\d$/.test(s) ? s.slice(8) + '/' + s.slice(5, 7) : s.length > 12 ? s.slice(0, 11) + '…' : s; };
+  let g = [0, .5, 1].map(f => `<line x1="${L}" x2="${W - R}" y1="${sy(max * f)}" y2="${sy(max * f)}" stroke="#ece2d8"/><text x="${L - 4}" y="${sy(max * f) + 3}" text-anchor="end">${short(max * f)}</text>`).join('');
+  g += c.labels.map((_, i) => i % step ? '' : `<text x="${sx(i)}" y="${H - 10}" text-anchor="middle">${esc(lab(i))}</text>`).join('');
+  if (c.type === 'line') g += c.series.map((s, k) => `<polyline fill="none" stroke="${COLORS[k % 3]}" stroke-width="2.2" points="${s.data.map((v, i) => sx(i) + ',' + sy(v)).join(' ')}"/>${s.data.map((v, i) => `<circle cx="${sx(i)}" cy="${sy(v)}" r="2.6" fill="${COLORS[k % 3]}"><title>${esc(c.labels[i])}: ${v}</title></circle>`).join('')}`).join('');
+  else { const bw = Math.min(26, (W - L - R) / n * .8 / c.series.length); g += c.series.map((s, k) => s.data.map((v, i) => `<rect x="${sx(i) - bw * c.series.length / 2 + k * bw}" y="${sy(v)}" width="${bw - 1}" height="${Math.max(0, sy(0) - sy(v))}" rx="3" fill="${COLORS[k % 3]}"><title>${esc(c.labels[i])}: ${v.toLocaleString('vi-VN')}</title></rect>`).join('')).join(''); }
+  const empty = !all.some(v => v), lg = c.series.length > 1 ? `<div class="lg">${c.series.map((s, k) => `<span><i style="background:${COLORS[k % 3]}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
+  return `<svg class="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title)}">${g}${empty ? `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">Chưa có dữ liệu</text>` : ''}</svg>${lg}`;
+}
+const csvOf = (cols, rows) => '﻿' + [cols, ...rows.map(r => r.map(c => c && typeof c === 'object' ? c.v : c))].map(r => r.map(x => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+function sectionHtml(s) {
+  const head = `<h2>${gi(s.icon || 'store')} ${esc(s.name)}${s.url ? `<span class="sp"><a class="sm" href="${esc(s.url)}" data-sso="${esc(s.id)}" style="text-decoration:none"><button class="sm">Mở trang</button></a></span>` : ''}</h2>`;
+  if (!s.ok) return `<section class="db-sec">${head}<div class="card empty">${ic('alert')} ${esc(s.error)}</div></section>`;
+  const d = s.data;
+  return `<section class="db-sec" id="sec-${s.id}">${head}<div class="kpis">${d.kpis.map(k => `<div class="kpi"><small>${esc(k.label)}</small><b>${fmtV(k.value, k.fmt)}</b></div>`).join('')}</div>
+    <div class="charts">${d.charts.map(c => `<div class="card"><h3>${esc(c.title)}</h3>${chartSvg(c)}</div>`).join('')}</div>
+    <div class="tbls">${d.tables.map((t, i) => `<div class="card ${t.wide ? 'wide' : ''}"><h3>${esc(t.title)} <button class="sm" data-csv="${s.id}:${i}" style="float:right">Xuất Excel (CSV)</button></h3><div class="table-wrap"><table><thead><tr>${t.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${t.rows.map((r, n) => `<tr ${t.limit && n >= t.limit ? 'class="extra" hidden' : ''}>${r.map(c => `<td>${cell(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.cols.length}" class="empty">Không có dữ liệu</td></tr>`}</tbody></table></div>${t.limit && t.rows.length > t.limit ? `<button class="sm more" data-more>Xem thêm (${t.rows.length - t.limit} dòng)</button>` : ''}</div>`).join('')}</div></section>`;
+}
+async function pageDashboard() {
+  const draw = async first => {
+    const d = await api(`/api/dashboard?days=${dbDays}&branch=${dbBranch}`);
+    if (!$('#db')) return;
+    const all = d.sites; if (!all.some(s => s.id === dbHub)) dbHub = '';
+    $('#dbh').innerHTML = '<option value="">Chọn Danh Mục</option>' + all.map(s => `<option value="${esc(s.id)}" ${s.id === dbHub ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    d.sites = dbHub ? all.filter(s => s.id === dbHub) : all;
+    const alerts = d.sites.flatMap(s => s.ok ? s.data.alerts.map(a => ({ ...a, site: s.name })) : [{ level: 'bad', site: s.name, text: s.error }]);
+    $('#db').innerHTML = `<div class="card db-alerts"><h2>${gi('alert')} Cần chú ý</h2>${alerts.length ? `<ul>${alerts.map(a => `<li class="${a.level}"><b>${esc(a.site)}:</b> ${esc(a.text)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Mọi thứ đang ổn, chưa có cảnh báo.</p>'}</div>${d.sites.map(sectionHtml).join('')}`;
+    $('#upd').textContent = 'Cập nhật lúc ' + new Date(d.at).toLocaleTimeString('vi-VN') + ' · tự làm mới mỗi 60 giây';
+    $$('[data-more]').forEach(b => b.onclick = () => { const card = b.closest('.card'), open = b.dataset.more === 'open'; $$('tr.extra', card).forEach(r => r.hidden = open); b.dataset.more = open ? '' : 'open'; b.textContent = open ? 'Xem thêm (' + $$('tr.extra', card).length + ' dòng)' : 'Thu gọn'; });
+    $$('[data-csv]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.csv.split(':'), t = d.sites.find(x => x.id === id).data.tables[Number(i)]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvOf(t.cols, t.rows)], { type: 'text/csv;charset=utf-8' })); a.download = `${id}-${t.title.replace(/\s+/g, '-')}.csv`; a.click(); URL.revokeObjectURL(a.href); });
+  };
+  const brs = (await api('/api/branches')).filter(b => b.active);
+  $('#page').innerHTML = `<h1>Dashboard Tổng</h1><p class="lead">Số liệu đọc trực tiếp từ các trang quản trị, chỉ để xem. Kho Tổng được tách riêng như một chi nhánh: chọn "Kho Tổng" để chỉ xem kho, chọn một chi nhánh thì ẩn Kho Tổng.</p>
+    <div class="db-bar"><div class="tabs">${[[1, 'Hôm nay'], [7, '7 ngày'], [30, '30 ngày']].map(([n, l]) => `<button data-d="${n}" class="${dbDays === n ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+      <button class="sm" id="dbr">${ic('undo')} Làm mới</button><button class="sm" id="dbp">In / lưu PDF</button><span class="upd" id="upd">Đang tải…</span></div><div id="db"><div class="card empty">Đang tải số liệu…</div></div>`;
+  $$('[data-d]').forEach(b => b.onclick = () => { dbDays = Number(b.dataset.d); pageDashboard(); });
+  $('#dbh').onchange = e => { dbHub = e.target.value; draw(); }; $('#dbb').onchange = e => { dbBranch = e.target.value === 'kho' ? 'kho' : Number(e.target.value); draw(); }; $('#dbr').onclick = safe(draw); $('#dbp').onclick = () => print();
+  await draw(); dbTimer = setInterval(() => draw().catch(() => {}), 60000);
+}
+
+async function pageBranches() {
+  const list = await api('/api/branches');
+  $('#page').innerHTML = `<div class="page-head"><h1>Chi nhánh</h1><button class="primary" id="add">${ic('plus')} Thêm chi nhánh</button></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Tên chi nhánh</th><th>Địa chỉ</th><th>Trạng thái</th><th></th></tr></thead>
+    <tbody>${list.map(b => `<tr class="${b.active ? '' : 'off'}"><td><b>${esc(b.name)}</b></td><td>${esc(b.address) || '<span class="muted">—</span>'}</td><td>${b.active ? '<span class="badge ok">Đang hoạt động</span>' : '<span class="badge bad">Đã tắt</span>'}</td><td class="num"><button class="sm" data-e="${b.id}">Sửa</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có chi nhánh nào.</td></tr>'}</tbody></table></div>
+    <p class="muted">Chi nhánh tạo ở đây sẽ tự được gửi sang QL Nhân Sự, kèm ca làm và chức vụ mặc định để quản lý chi nhánh chỉnh lại. Tắt chi nhánh sẽ ẩn nó, không xóa dữ liệu.</p>
+    <button class="sm" id="resync">${ic('undo')} Gửi lại danh sách chi nhánh sang QL Nhân Sự</button></div>`;
+  const form = b => { const d = modal(`<h2>${b ? 'Sửa chi nhánh' : 'Thêm chi nhánh'}</h2><form id="f"><p><label>Tên chi nhánh</label><input id="n" value="${esc(b?.name || '')}" placeholder="Kẻng BBQ Quận 7" required></p>
+    <p><label>Địa chỉ</label><input id="a" value="${esc(b?.address || '')}"></p>${b ? `<label class="check"><input type="checkbox" id="act" ${b.active ? 'checked' : ''}> Đang hoạt động</label>` : ''}
+    <div class="row"><button type="button" data-close>Hủy</button><button class="primary">Lưu</button></div></form>`);
+    $('#f', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/branches', { id: b?.id, name: $('#n', d).value, address: $('#a', d).value, active: b ? $('#act', d).checked : true }); d.close(); toast('Đã lưu và gửi sang QL Nhân Sự'); pageBranches(); }); };
+  $('#add').onclick = () => form(null);
+  $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
+  $('#resync').onclick = safe(async () => { await api('/api/sync', { site: 'nhansu' }); toast('Đã gửi lại danh sách chi nhánh (kèm QL Khách Hàng nếu đang chạy)'); });
+}
+
+// ---------- Quản lý chi nhánh đăng nhập ở hub: chọn trang nào được vào ----------
+async function pageManagers() {
+  const [list, branches] = await Promise.all([api('/api/managers'), api('/api/branches')]), active = branches.filter(b => b.active), syncSites = me.sites.filter(s => s.can_sync), nameOf = id => me.sites.find(x => x.id === id)?.name || id;
+  $('#page').innerHTML = `<div class="page-head"><h1>Quản lý chi nhánh</h1><button class="primary" id="add">${ic('plus')} Thêm quản lý</button></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Chi nhánh</th><th>Được vào trang</th><th>Trạng thái</th><th></th></tr></thead>
+    <tbody>${list.map(m => `<tr class="${m.active ? '' : 'off'}"><td><b>${esc(m.name)}</b></td><td>${esc(m.username)}</td><td><span class="badge">${esc(m.branch_name)}</span></td><td>${m.sites.map(x => `<span class="badge accent">${esc(nameOf(x))}</span>`).join(' ')}</td>
+      <td>${m.active ? '<span class="badge ok">Đang dùng</span>' : '<span class="badge bad">Đã khóa</span>'}</td><td class="num"><button class="sm" data-e="${m.id}">Sửa / phân quyền</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có quản lý chi nhánh nào.</td></tr>'}</tbody></table></div>
+    <p class="muted">Quản lý đăng nhập ở trang tổng này: chỉ thấy các trang được cấp, nếu chỉ được một trang thì vào thẳng trang đó, không nhập lại mật khẩu. Tài khoản được tạo cùng tên và mật khẩu ở từng trang được cấp (quản lý cũng đăng nhập thẳng ở trang đó được). Bỏ chọn một trang là khóa tài khoản của họ ở trang đó. Kho Tổng chưa cấp được vì chưa có đồng bộ tài khoản.</p></div>`;
+  const form = m => { const d = modal(`<h2>${m ? 'Sửa quản lý' : 'Thêm quản lý chi nhánh'}</h2><form id="f"><p><label>Họ tên</label><input id="n" value="${esc(m?.name || '')}" required></p>
+    ${m ? `<p class="muted">Tên đăng nhập: <b>${esc(m.username)}</b></p>` : '<p><label>Tên đăng nhập (chữ không dấu)</label><input id="u" autocomplete="off" required></p>'}
+    <p><label>${m ? 'Mật khẩu mới (để trống nếu không đổi)' : 'Mật khẩu (tối thiểu 6 ký tự)'}</label><input id="p" type="password" autocomplete="new-password" minlength="6" ${m ? '' : 'required'}></p>
+    <p><label>Chi nhánh</label><select id="b" required>${active.map(b => `<option value="${b.id}" ${m?.branch_id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></p>
+    <p><label>Được vào các trang</label>${syncSites.map(s => `<label class="check"><input type="checkbox" data-s="${s.id}" ${m?.sites.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('')}</p>
+    ${m ? `<label class="check"><input type="checkbox" id="act" ${m.active ? 'checked' : ''}> Đang dùng (bỏ chọn để khóa)</label>` : ''}
+    <div class="row"><button type="button" data-close>Hủy</button><button class="primary">Lưu</button></div></form>`);
+    $('#f', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/managers', { id: m?.id, username: m ? undefined : $('#u', d).value, name: $('#n', d).value, password: $('#p', d).value, branch_id: $('#b', d).value, sites: $$('[data-s]', d).filter(x => x.checked).map(x => x.dataset.s), active: m ? $('#act', d).checked : true }); d.close(); toast('Đã lưu và gửi sang các trang được cấp'); pageManagers(); }); };
+  $('#add').onclick = () => form(null);
+  $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
+}
+
+let accSite = 'nhansu';
+async function pageAccounts() {
+  const [all, branches] = await Promise.all([api('/api/accounts'), api('/api/branches')]), active = branches.filter(b => b.active), syncSites = me.sites.filter(s => s.can_sync);
+  if (!syncSites.some(s => s.id === accSite)) accSite = syncSites[0]?.id; const site = syncSites.find(s => s.id === accSite), list = all.filter(a => a.site === accSite), isKh = accSite === 'khachhang', isKk = ['kiemkho', 'taichinh'].includes(accSite), hasRole = isKh || isKk, KK = { quanly: 'Quản lý', leader: 'Leader', nhanvien: 'Nhân viên' };
+  $('#page').innerHTML = `<div class="page-head"><h1>Tài khoản quản lý</h1><button class="primary" id="add">${ic('plus')} Tạo tài khoản</button></div>
+    <div class="tabs" style="margin-bottom:12px">${syncSites.map(s => `<button data-site="${s.id}" class="${s.id === accSite ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
+    <div class="card"><h2>${gi('users')} ${esc(site?.name || 'QL Nhân Sự')}</h2><div class="table-wrap"><table><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Chi nhánh</th>${hasRole ? '<th>Vai trò</th>' : ''}<th>Trạng thái</th><th></th></tr></thead>
+    <tbody>${list.map(a => `<tr class="${a.active ? '' : 'off'}"><td><b>${esc(a.name)}</b></td><td>${esc(a.username)}</td><td>${a.branch_id ? `<span class="badge">${esc(a.branch_name)}</span>` : '<span class="badge accent">Tất cả chi nhánh</span>'}</td>${hasRole ? `<td>${isKk ? (a.branch_id || a.role !== 'quanly' ? KK[a.role] : 'TỔNG (xem tất cả)') : a.role === 'cskh' ? 'NV CSKH' : 'Quản lý'}</td>` : ''}
+      <td>${a.active ? '<span class="badge ok">Đang dùng</span>' : '<span class="badge bad">Đã khóa</span>'}</td><td class="num"><button class="sm" data-e="${a.id}">Sửa</button> <button class="sm" data-pw="${a.id}">Đặt lại mật khẩu</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có tài khoản nào.</td></tr>'}</tbody></table></div>
+    <p class="muted">Quản lý chi nhánh chỉ thấy và sửa dữ liệu của chi nhánh được chọn. Tài khoản "Tất cả chi nhánh" dành cho chủ chuỗi, có ô chọn chi nhánh ở đầu trang. Mật khẩu không được lưu ở trang tổng, chỉ gửi một lần sang ${esc(site?.name || 'QL Nhân Sự')}.</p></div>`;
+  const opts = sel => `<option value="">Tất cả chi nhánh (chủ chuỗi)</option>${active.map(b => `<option value="${b.id}" ${sel === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}`;
+  const form = a => { const d = modal(`<h2>${a ? 'Sửa tài khoản' : 'Tạo tài khoản ' + site.name}</h2><form id="f"><p><label>Họ tên</label><input id="n" value="${esc(a?.name || '')}" required></p>
+    ${a ? `<p class="muted">Tên đăng nhập: <b>${esc(a.username)}</b></p>` : '<p><label>Tên đăng nhập (chữ không dấu)</label><input id="u" autocomplete="off" required></p><p><label>Mật khẩu (tối thiểu 6 ký tự)</label><input id="p" type="password" autocomplete="new-password" minlength="6" required></p>'}
+    <p><label>Chi nhánh quản lý</label><select id="b">${opts(a?.branch_id ?? null)}</select></p>${isKk ? `<p><label>Vai trò</label><select id="r">${Object.entries(KK).filter(([k]) => accSite !== 'taichinh' || k !== 'nhanvien').map(([k, l]) => `<option value="${k}" ${a?.role === k ? 'selected' : ''}>${l}${k === 'quanly' ? ' (không chọn chi nhánh = TỔNG, chỉ xem)' : ' (bắt buộc chọn chi nhánh)'}</option>`).join('')}</select></p>` : ''}${isKh ? `<p><label>Vai trò</label><select id="r"><option value="">Quản lý (chuỗi hoặc chi nhánh)</option><option value="cskh" ${a?.role === 'cskh' ? 'selected' : ''}>NV CSKH (chăm sóc khách hàng)</option></select></p>` : ''}${a ? `<label class="check"><input type="checkbox" id="act" ${a.active ? 'checked' : ''}> Đang dùng (bỏ chọn để khóa tài khoản)</label>` : ''}
+    <div class="row"><button type="button" data-close>Hủy</button><button class="primary">Lưu</button></div></form>`);
+    $('#f', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/accounts', { site: site.id, username: a?.username || $('#u', d).value, name: $('#n', d).value, password: a ? undefined : $('#p', d).value, branch_id: $('#b', d).value || null, role: $('#r', d)?.value || '', active: a ? $('#act', d).checked : true }); d.close(); toast('Đã lưu và gửi sang ' + site.name); pageAccounts(); }); };
+  const reset = a => { const d = modal(`<h2>Đặt lại mật khẩu</h2><p class="muted" style="margin-top:-6px">${esc(a.name)} (${esc(a.username)})</p><form id="f"><p><label>Mật khẩu mới (tối thiểu 6 ký tự)</label><input id="p" type="password" autocomplete="new-password" minlength="6" required></p>
+    <div class="row"><button type="button" data-close>Hủy</button><button class="primary">Đặt lại</button></div></form>`);
+    $('#f', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/accounts', { site: a.site, username: a.username, name: a.name, password: $('#p', d).value, branch_id: a.branch_id, role: a.role, active: !!a.active }); d.close(); toast('Đã đặt lại mật khẩu, tài khoản này sẽ phải đăng nhập lại'); }); };
+  $$('[data-site]').forEach(b => b.onclick = () => { accSite = b.dataset.site; pageAccounts(); });
+  $('#add').onclick = () => form(null);
+  $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
+  $$('[data-pw]').forEach(b => b.onclick = () => reset(list.find(x => x.id === Number(b.dataset.pw))));
+}
+
+function login(hint) {
+  document.body.className = 'auth';
+  $('#app').style.display = 'contents';
+  $('#app').innerHTML = `<section class="auth-hero"><img src="/logo.png" alt="Logo Kẻng BBQ — Hệ thống lẩu nướng"><div class="name">KẺNG BBQ TỔNG</div><div class="sub">Cửa vào của cả chuỗi. Đăng nhập để chọn trang quản trị, tạo chi nhánh và tài khoản quản lý.</div>
+      <ul><li>${gi('store')} Kho Tổng: kho, nhập hàng, bán hàng</li><li>${gi('users')} QL Nhân Sự: ca làm, công, lương theo chi nhánh</li><li>${gi('contact')} QL Khách Hàng: booking, feedback, thống kê khách</li><li>${gi('plus')} Thêm trang quản trị khác sau này</li></ul></section>
+    <section class="auth-pane"><form class="card" id="f" style="padding:30px;width:min(400px,100%)"><h1>Đăng nhập admin tổng</h1><p class="muted" style="margin-top:0">Chỉ dành cho chủ chuỗi</p>
+      <p><label for="u">Tên đăng nhập</label><input id="u" autocomplete="username" required autofocus></p><p><label for="p">Mật khẩu</label><input id="p" type="password" autocomplete="current-password" required></p><p id="otpbox" hidden><label for="o">Mã xác thực 6 số (app Authenticator)</label><input id="o" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></p>
+      <button class="primary" style="width:100%;padding:14px;margin-top:6px">Đăng nhập</button>${hint ? `<p class="demo-hint">${ic('alert')} ${esc(hint)}</p>` : ''}</form></section>`;
+  $('#f').onsubmit = safe(async e => { e.preventDefault(); try { await api('/api/login', { username: $('#u').value, password: $('#p').value, otp: $('#o').value }); location.reload(); } catch (err) { if (err.need_otp) { $('#otpbox').hidden = false; $('#o').required = true; $('#o').focus(); } throw err; } });
+}
+start();
+</script>
+</body>
+</html>

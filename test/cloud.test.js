@@ -1,0 +1,86 @@
+// Chạy: npm run test:cloud. Kiểm thử bản Cloudflare + Postgres (PGlite), các trang con được giả bằng fetch.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { citext } from '@electric-sql/pglite/contrib/citext';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { wrapPglite, pgliteParsers } from '../src/cloud/pg.js';
+import { handle } from '../src/cloud/hub.js';
+import { totpAt } from '../src/cloud/crypto.js';
+
+const sites = [
+  { id: 'kho', name: 'Kho Tổng', desc: 'k', icon: 'store', url: 'https://kho.test', summary_url: 'https://kho.test', scope: 'hq' },
+  { id: 'nhansu', name: 'QL Nhân Sự', desc: 'n', icon: 'users', url: 'https://ns.test', sync_url: 'https://ns.test' },
+  { id: 'kiemkho', name: 'KIỂM KHO CN', desc: 'k', icon: 'box', url: 'https://kk.test', sync_url: 'https://kk.test' },
+];
+const env = { SYNC_SECRET: 's3cret' }, realFetch = globalThis.fetch;
+let pg, db, calls, reply, cookie;
+before(async () => {
+  pg = new PGlite({ extensions: { citext, pgcrypto }, parsers: pgliteParsers });
+  await pg.exec('create schema extensions; set search_path = public, extensions;');
+  await pg.exec(readFileSync(new URL('../supabase/01-tao-bang-hub.sql', import.meta.url), 'utf8'));
+  await pg.query("insert into hub_users (username, name, pass) values ('tong', 'Admin tổng', extensions.crypt('matkhau1', extensions.gen_salt('bf', 4)))");
+  db = wrapPglite(pg); calls = []; reply = { status: 200, body: { ok: true } }; cookie = '';
+  globalThis.fetch = async (u, init) => { calls.push({ url: String(u), secret: init?.headers?.['X-Sync-Secret'], body: init?.body ? JSON.parse(init.body) : null }); return Response.json(reply.body, { status: reply.status }); };
+});
+after(() => { globalThis.fetch = realFetch; return pg.close(); });
+const call = async (method, p, body, ck = cookie) => {
+  const res = await handle(new Request('https://hub.test' + p, { method, headers: { 'Content-Type': 'application/json', cookie: ck }, body: body ? JSON.stringify(body) : undefined }), { env, db, sites });
+  const sc = res.headers.get('set-cookie'); if (sc && ck === cookie) cookie = sc.split(';')[0];
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+};
+
+test('cần đăng nhập, sai mật khẩu bị chặn, không lộ địa chỉ đồng bộ', async () => {
+  assert.equal((await call('GET', '/api/me')).status, 401);
+  assert.equal((await call('GET', '/api/branches')).status, 401);
+  assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'sai' })).status, 401);
+  assert.equal((await call('POST', '/api/login', { username: 'TONG', password: 'matkhau1' })).status, 200);
+  const me = (await call('GET', '/api/me')).data;
+  assert.deepEqual(me.sites.map(s => s.id), ['kho', 'nhansu', 'kiemkho']); assert.ok(me.sites.every(s => !('sync_url' in s)));
+});
+
+test('chi nhánh: đẩy sang trang con bằng khóa bí mật, trang từ chối thì không lưu', async () => {
+  const ok = await call('POST', '/api/branches', { name: 'Kẻng BBQ Quận 7', address: '1 Nguyễn Thị Thập' });
+  assert.equal(ok.status, 200); assert.equal(calls[0].url, 'https://ns.test/internal/sync'); assert.equal(calls[0].secret, 's3cret');
+  assert.ok(calls[0].body.branches.some(b => b.id === ok.data.id && b.name === 'Kẻng BBQ Quận 7'));
+  assert.equal((await call('POST', '/api/branches', { name: 'Kẻng BBQ Quận 7' })).status, 400);
+  reply = { status: 403, body: { error: 'Khóa bí mật không đúng' } };
+  const fail = await call('POST', '/api/branches', { name: 'Kẻng BBQ Quận 9' });
+  assert.ok(fail.status >= 400); assert.match(fail.data.error, /từ chối/);
+  assert.deepEqual((await call('GET', '/api/branches')).data.map(b => b.name), ['Kẻng BBQ Quận 7']);
+  reply = { status: 200, body: { ok: true } };
+});
+
+test('tài khoản: mật khẩu chỉ đẩy sang, không lưu ở hub; quản lý chỉ vào được trang được cấp, SSO ký đúng', async () => {
+  const b = (await call('GET', '/api/branches')).data[0].id;
+  assert.equal((await call('POST', '/api/accounts', { username: 'nvx1', name: 'X', password: '123', branch_id: b })).status, 400);
+  const ac = await call('POST', '/api/accounts', { username: 'nvx1', name: 'X', password: 'abcdef', branch_id: b }); assert.equal(ac.status, 200, JSON.stringify(ac.data));
+  assert.equal(calls.at(-1).body.account.password, 'abcdef');
+  assert.ok(!JSON.stringify((await call('GET', '/api/accounts')).data).includes('abcdef'));
+  assert.equal((await call('POST', '/api/managers', { username: 'ql7', name: 'QL 7', password: 'abcdef', branch_id: b, sites: ['kiemkho'] })).status, 200);
+  assert.equal(calls.at(-1).body.account.role, 'quanly');
+  const mg = (await call('POST', '/api/login', { username: 'ql7', password: 'abcdef' }, 'x=1'));
+  assert.equal(mg.status, 200);
+  const owner = cookie, mck = await (async () => { const r = await handle(new Request('https://hub.test/api/login', { method: 'POST', body: JSON.stringify({ username: 'ql7', password: 'abcdef' }) }), { env, db, sites }); return r.headers.get('set-cookie').split(';')[0]; })();
+  assert.equal((await call('GET', '/api/branches', null, mck)).status, 403); // quản lý không có quyền trang quản trị
+  const me = (await call('GET', '/api/me', null, mck)).data; assert.deepEqual(me.sites.map(s => s.id), ['kiemkho']);
+  assert.equal((await call('POST', '/api/sso', { site: 'nhansu' }, mck)).status, 404);
+  const sso = (await call('POST', '/api/sso', { site: 'kiemkho' }, mck)).data.url; assert.match(sso, /^https:\/\/kk\.test\/sso\?code=/);
+  const [body] = decodeURIComponent(sso.split('code=')[1]).split('.'), p = JSON.parse(Buffer.from(body, 'base64url').toString());
+  assert.equal(p.s, 'kiemkho'); assert.equal(p.a, 'ql7'); assert.ok(p.exp - Date.now() <= 30_000);
+  cookie = owner;
+});
+
+test('xác thực 2 bước: bật bằng mã đúng, đăng nhập phải có mã', async () => {
+  const k = (await call('POST', '/api/totp/setup', {})).data.secret;
+  assert.equal((await call('POST', '/api/totp/enable', { code: '000000' })).status, 400);
+  assert.equal((await call('POST', '/api/totp/enable', { code: await totpAt(k) })).status, 200);
+  const r = await call('POST', '/api/login', { username: 'tong', password: 'matkhau1' }, 'x=1'); assert.equal(r.status, 401); assert.equal(r.data.need_otp, true);
+  assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhau1', otp: await totpAt(k) }, 'x=1')).status, 200);
+});
+
+test('dashboard gọi /internal/summary của từng trang, trang lỗi chỉ báo lỗi mục đó', async () => {
+  calls.length = 0; const d = (await call('GET', '/api/dashboard?days=7')).data;
+  assert.equal(d.sites.length, 1); assert.equal(calls[0].url, 'https://kho.test/internal/summary?days=7&branch=0'); assert.equal(d.sites[0].ok, true);
+});
