@@ -6,7 +6,7 @@ import { SITES } from './sites.js';
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
 const str = (v, name, max = 100, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw bad(`Thiếu ${name}`); if (s.length > max) throw bad(`${name} quá dài`); return s; };
-const SITE_ROLES = { khachhang: ['cskh'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader'] };
+const SITE_ROLES = { khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] };
 const MGR_ROLE = { kiemkho: 'quanly', taichinh: 'quanly' };
 const USERNAME = /^[a-z0-9._-]{3,30}$/;
 const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong Postgres: Worker gói Free chỉ có 10ms CPU
