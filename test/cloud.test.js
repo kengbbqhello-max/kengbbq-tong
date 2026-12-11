@@ -58,6 +58,12 @@ test('tài khoản: mật khẩu chỉ đẩy sang, không lưu ở hub; quản 
   const ac = await call('POST', '/api/accounts', { username: 'nvx1', name: 'X', password: 'abcdef', branch_id: b }); assert.equal(ac.status, 200, JSON.stringify(ac.data));
   assert.equal(calls.at(-1).body.account.password, 'abcdef');
   assert.ok(!JSON.stringify((await call('GET', '/api/accounts')).data).includes('abcdef'));
+  // vai Leader của QL Nhân Sự: bắt buộc chi nhánh, đẩy vai trò và hồ sơ nhân viên gắn kèm sang, đặt lại mật khẩu không làm mất liên kết
+  assert.equal((await call('POST', '/api/accounts', { site: 'nhansu', username: 'ldx1', name: 'L', password: 'abcdef', role: 'leader' })).status, 400);
+  assert.equal((await call('POST', '/api/accounts', { site: 'nhansu', username: 'ldx1', name: 'L', password: 'abcdef', branch_id: b, role: 'leader', link_username: 'Thao' })).status, 200);
+  assert.equal(calls.at(-1).body.account.role, 'leader'); assert.equal(calls.at(-1).body.account.link_username, 'thao');
+  assert.equal((await call('POST', '/api/accounts', { site: 'nhansu', username: 'ldx1', name: 'L', password: 'newpass1', branch_id: b, role: 'leader' })).status, 200);
+  assert.equal(calls.at(-1).body.account.link_username, 'thao');
   assert.equal((await call('POST', '/api/managers', { username: 'ql7', name: 'QL 7', password: 'abcdef', branch_id: b, sites: ['kiemkho'] })).status, 200);
   assert.equal(calls.at(-1).body.account.role, 'quanly');
   const mg = (await call('POST', '/api/login', { username: 'ql7', password: 'abcdef' }, 'x=1'));

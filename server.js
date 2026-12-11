@@ -23,7 +23,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
 const str = (v, name, max = 100, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw bad(`Thiếu ${name}`); if (s.length > max) throw bad(`${name} quá dài`); return s; };
-const SITE_ROLES = { khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] }; // vai trò hợp lệ của từng trang con (trang nhân sự không có vai trò)
+const SITE_ROLES = { nhansu: ['leader'], khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] }; // vai trò hợp lệ của từng trang con (trang nhân sự không có vai trò)
 const USERNAME = /^[a-z0-9._-]{3,30}$/;
 
 export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.join(ROOT, 'sites.json'), syncSecret = '', seed } = {}) {
@@ -37,6 +37,7 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
   db.exec('create table if not exists hub_grants (user_id integer not null, site text not null, primary key (user_id, site))'); // quản lý nào được vào trang nào
   try { db.exec("alter table hub_users add column totp text not null default ''"); } catch {} // v6: khóa xác thực 2 bước đã bật (trống = chưa bật)
   try { db.exec("alter table hub_users add column totp_new text not null default ''"); } catch {} // khóa đang chờ xác nhận
+  try { db.exec("alter table accounts add column link text not null default ''"); } catch {} // QL Nhân Sự: tên đăng nhập hồ sơ nhân viên của Leader (để Leader tự chấm điểm mình)
   try { db.exec("alter table accounts add column role text not null default ''"); } catch {} // v3: vai trò tài khoản (QL Khách Hàng: quản lý / NV CSKH)
   const q = (sql, ...a) => db.prepare(sql).all(...a), q1 = (sql, ...a) => db.prepare(sql).get(...a), run = (sql, ...a) => db.prepare(sql).run(...a);
   const fails = new Map(); // shortcut: đếm đăng nhập sai trong RAM, mất khi khởi động lại; đủ chặn dò mật khẩu/mã, nâng cấp khi chạy nhiều bản sao
@@ -76,11 +77,13 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
         if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, . _ -');
         const branchId = body.branch_id ? Number(body.branch_id) : null; if (branchId && !q1('select 1 from branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
         const old = q1('select * from accounts where site = ? and username = ?', site, username);
+        if (site === 'nhansu' && role === 'leader' && !body.branch_id) throw bad('Leader phải thuộc một chi nhánh');
+        const link = site === 'nhansu' && role === 'leader' ? (body.link_username === undefined ? old?.link || '' : str(body.link_username, 'tên đăng nhập nhân viên', 30, false).toLowerCase()) : '';
         if (!old && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
         if (password && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
-        await push(site, { username, name, password: password || undefined, branch_id: branchId, active: !!active, role }); // trang con nhận được rồi mới lưu ở trang tổng
-        if (old) run('update accounts set name = ?, branch_id = ?, active = ?, role = ? where id = ?', name, branchId, active, role, old.id);
-        else run('insert into accounts (site, username, name, branch_id, active, role) values (?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role);
+        await push(site, { username, name, password: password || undefined, branch_id: branchId, active: !!active, role, link_username: link }); // trang con nhận được rồi mới lưu ở trang tổng
+        if (old) run('update accounts set name = ?, branch_id = ?, active = ?, role = ?, link = ? where id = ?', name, branchId, active, role, link, old.id);
+        else run('insert into accounts (site, username, name, branch_id, active, role, link) values (?, ?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role, link);
   }
   // Quản lý chi nhánh đăng nhập ngay ở hub: chỉ thấy và vào được các trang được cấp (bảng hub_grants), vào bằng đúng tài khoản cùng tên ở trang đó.
   const MGR_ROLE = { kiemkho: 'quanly', taichinh: 'quanly' }; // vai trò của quản lý chi nhánh ở từng trang (các trang khác không có vai trò)

@@ -6,7 +6,7 @@ import { SITES } from './sites.js';
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
 const str = (v, name, max = 100, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw bad(`Thiếu ${name}`); if (s.length > max) throw bad(`${name} quá dài`); return s; };
-const SITE_ROLES = { khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] };
+const SITE_ROLES = { nhansu: ['leader'], khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] };
 const MGR_ROLE = { kiemkho: 'quanly', taichinh: 'quanly' };
 const USERNAME = /^[a-z0-9._-]{3,30}$/;
 const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong Postgres: Worker gói Free chỉ có 10ms CPU
@@ -41,11 +41,13 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, . _ -');
     const branchId = body.branch_id ? Number(body.branch_id) : null; if (branchId && !await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
     const old = await db.get('select * from hub_accounts where site = ? and username = ?', site, username);
+    if (site === 'nhansu' && role === 'leader' && !body.branch_id) throw bad('Leader phải thuộc một chi nhánh');
+    const link = site === 'nhansu' && role === 'leader' ? (body.link_username === undefined ? old?.link || '' : str(body.link_username, 'tên đăng nhập nhân viên', 30, false).toLowerCase()) : '';
     if (!old && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
     if (password && password.length < 6) throw bad('Mật khẩu tối thiểu 6 ký tự');
-    await push(site, { username, name, password: password || undefined, branch_id: branchId, active: !!active, role }); // trang con nhận được rồi mới lưu ở trang tổng
-    if (old) await db.run('update hub_accounts set name = ?, branch_id = ?, active = ?, role = ? where id = ?', name, branchId, active, role, old.id);
-    else await db.run('insert into hub_accounts (site, username, name, branch_id, active, role) values (?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role);
+    await push(site, { username, name, password: password || undefined, branch_id: branchId, active: !!active, role, link_username: link }); // trang con nhận được rồi mới lưu ở trang tổng
+    if (old) await db.run('update hub_accounts set name = ?, branch_id = ?, active = ?, role = ?, link = ? where id = ?', name, branchId, active, role, link, old.id);
+    else await db.run('insert into hub_accounts (site, username, name, branch_id, active, role, link) values (?, ?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role, link);
   }
   const managers = async () => { const list = await db.all("select id, username, name, active, branch_id from hub_users where kind = 'manager' order by name"); return Promise.all(list.map(async m => ({ ...m, sites: await grantsOf(m.id), branch_name: (await db.get('select name from hub_branches where id = ?', m.branch_id))?.name || '' }))); };
   async function saveManager(body) {
