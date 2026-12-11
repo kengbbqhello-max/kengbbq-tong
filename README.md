@@ -57,3 +57,8 @@ Bảng trong `tables` có thể kèm `wide: true` (chiếm cả hàng, dùng cho
 ## v10.2 (chờ deploy chung)
 - Tab "Sao lưu" (chỉ `tong` gốc): `POST /api/backup` xuất mọi bảng (bản cloud: toàn bộ bảng public của cả chuỗi, trừ phiên), trình duyệt mã hóa bằng mật khẩu rồi tải file `.kbbak`.
 - Công cụ trên máy (thư mục quan-ly-cua-hang/scripts): `khoi-phuc.mjs` (khôi phục), `dat-lich-sao-luu.mjs` (đổi chu kỳ tự động). Xem README của quan-ly-cua-hang.
+
+## v10.3 (demo, chờ duyệt deploy)
+- Icon "Thêm vào màn hình chính" riêng cho từng trang (manifest + apple-touch-icon): Tổng (logo nền nâu), Kho (logo be, nền nâu), QL Khách Hàng (xanh lá đậm), QL Nhân Sự (be), Tài Chính (navy), Kiểm Kho (logo kem sáng, nền cam), Dashboard Tổng (logo màu đất, nền đen; trang `/dashboard.html` mở thẳng Dashboard).
+- Tạo lại icon: `node scripts/tao-icon.mjs` (bảng ICONS trong file: đổi màu rồi chạy lại); xem thử: `node scripts/tao-icon.mjs xem`. Muốn dùng ảnh riêng: thay thẳng `icon-512.png`, `icon-192.png`, `apple-touch-icon.png` trong thư mục public của trang.
+- Icon đã thêm trước đây không tự đổi: xóa icon cũ trên điện thoại rồi thêm lại.

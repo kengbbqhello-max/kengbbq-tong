@@ -12,17 +12,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { dashboardHtml } from './pwa.js';
 import { signSso } from './sso.js';
 import { newSecret, totpOk, otpUri } from './totp.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUBLIC = path.join(ROOT, 'public');
 const hashPw = pw => { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex'); };
 const checkPw = (pw, h) => { const [salt, key] = String(h).split(':'); if (!salt || !key) return false; const a = crypto.scryptSync(pw, salt, 32), b = Buffer.from(key, 'hex'); return a.length === b.length && crypto.timingSafeEqual(a, b); };
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
 const str = (v, name, max = 100, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw bad(`Thiếu ${name}`); if (s.length > max) throw bad(`${name} quá dài`); return s; };
-const SITE_ROLES = { khachhang: ['cskh'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader'] }; // vai trò hợp lệ của từng trang con (trang nhân sự không có vai trò)
+const SITE_ROLES = { khachhang: ['cskh', 'lead'], kiemkho: ['quanly', 'leader', 'nhanvien'], taichinh: ['quanly', 'leader', 'ketoan'] }; // vai trò hợp lệ của từng trang con (trang nhân sự không có vai trò)
 const USERNAME = /^[a-z0-9._-]{3,30}$/;
 
 export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.join(ROOT, 'sites.json'), syncSecret = '', seed } = {}) {
@@ -70,7 +71,7 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
 
   // Lưu (tạo/sửa/khóa) một tài khoản ở trang con rồi ghi lại ở hub. Trang con nhận được rồi mới lưu ở hub.
   async function saveAccount(body) {
-        const site = str(body.site || 'nhansu', 'trang', 40); syncSite(site); const role = (SITE_ROLES[site] || []).includes(body.role) ? body.role : ''; if (['kiemkho', 'taichinh'].includes(site) && !role) throw bad('Hãy chọn vai trò'); if (['kiemkho', 'taichinh'].includes(site) && role !== 'quanly' && !body.branch_id) throw bad('Leader và nhân viên phải thuộc một chi nhánh');
+        const site = str(body.site || 'nhansu', 'trang', 40); syncSite(site); const role = (SITE_ROLES[site] || []).includes(body.role) ? body.role : ''; if (['kiemkho', 'taichinh'].includes(site) && !role) throw bad('Hãy chọn vai trò'); if (['kiemkho', 'taichinh'].includes(site) && role !== 'quanly' && !(site === 'taichinh' && role === 'ketoan') && !body.branch_id) throw bad('Leader và nhân viên phải thuộc một chi nhánh');
         const username = str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), active = body.active === false ? 0 : 1, password = String(body.password ?? '');
         if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, . _ -');
         const branchId = body.branch_id ? Number(body.branch_id) : null; if (branchId && !q1('select 1 from branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
@@ -108,6 +109,7 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/dashboard.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(dashboardHtml(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8'))); }
       const p = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname), file = path.join(PUBLIC, path.normalize(p));
       if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('Không tìm thấy'); }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
@@ -215,9 +217,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     run("insert into hub_grants select id, 'nhansu' from hub_users where username = 'ql1' union all select id, 'khachhang' from hub_users where username = 'ql1' union all select id, 'kiemkho' from hub_users where username in ('ql1', 'ql2') union all select id, 'taichinh' from hub_users where username in ('ql1', 'ql2')");
     run("insert into branches (id, name, address) values (1, 'Kẻng BBQ Quận 1', '12 Lê Lợi, Quận 1'), (2, 'Kẻng BBQ Quận 3', '88 Võ Văn Tần, Quận 3')");
     run("insert into accounts (site, username, name, branch_id) values ('nhansu', 'admin', 'Quản lý chuỗi', null), ('nhansu', 'ql1', 'Phạm Quản Lý Q1', 1), ('nhansu', 'ql2', 'Hoàng Quản Lý Q3', 2)");
-    run("insert into accounts (site, username, name, branch_id, role) values ('khachhang', 'admin', 'Quản lý chuỗi', null, ''), ('khachhang', 'ql1', 'Phạm Quản Lý Q1', 1, ''), ('khachhang', 'ql2', 'Hoàng Quản Lý Q3', 2, ''), ('khachhang', 'cskh', 'Mai CSKH', null, 'cskh')");
+    run("insert into accounts (site, username, name, branch_id, role) values ('khachhang', 'admin', 'Quản lý chuỗi', null, ''), ('khachhang', 'ql1', 'Phạm Quản Lý Q1', 1, ''), ('khachhang', 'ql2', 'Hoàng Quản Lý Q3', 2, ''), ('khachhang', 'cskh', 'Mai CSKH', null, 'cskh'), ('khachhang', 'lead', 'Trần Lead Q1', 1, 'lead')");
     run("insert into accounts (site, username, name, branch_id, role) values ('kiemkho', 'admin', 'Quản lý chuỗi (TỔNG)', null, 'quanly'), ('kiemkho', 'ql1', 'Phạm Quản Lý Q1', 1, 'quanly'), ('kiemkho', 'lead1', 'Lê Leader Q1', 1, 'leader'), ('kiemkho', 'nv1', 'Nguyễn Nhân Viên Q1', 1, 'nhanvien'), ('kiemkho', 'ql2', 'Hoàng Quản Lý Q3', 2, 'quanly'), ('kiemkho', 'nv2', 'Trần Nhân Viên Q3', 2, 'nhanvien')");
-    run("insert into accounts (site, username, name, branch_id, role) values ('taichinh', 'admin', 'Quản lý chuỗi (TỔNG)', null, 'quanly'), ('taichinh', 'ql1', 'Phạm Quản Lý Q1', 1, 'quanly'), ('taichinh', 'lead1', 'Lê Leader Q1', 1, 'leader'), ('taichinh', 'ql2', 'Hoàng Quản Lý Q3', 2, 'quanly'), ('taichinh', 'lead2', 'Trần Leader Q3', 2, 'leader')");
+    run("insert into accounts (site, username, name, branch_id, role) values ('taichinh', 'admin', 'Quản lý chuỗi (TỔNG)', null, 'quanly'), ('taichinh', 'ql1', 'Phạm Quản Lý Q1', 1, 'quanly'), ('taichinh', 'lead1', 'Lê Leader Q1', 1, 'leader'), ('taichinh', 'ql2', 'Hoàng Quản Lý Q3', 2, 'quanly'), ('taichinh', 'lead2', 'Trần Leader Q3', 2, 'leader'), ('taichinh', 'ketoan1', 'Nguyễn Kế Toán', null, 'ketoan')");
   } : null;
   const { server, firstNote } = createHub({ dbPath: demo ? ':memory:' : path.join(ROOT, 'data', 'hub.db'), demo, syncSecret: process.env.SYNC_SECRET || (demo ? 'demo-sync-secret' : ''), seed });
   if (firstNote) { fs.writeFileSync(path.join(ROOT, 'data', 'MAT-KHAU-ADMIN-TONG.txt'), `Tài khoản: tong\nMật khẩu: ${firstNote}\nĐăng nhập xong hãy đổi mật khẩu rồi xóa file này.\n`); console.log('Lần chạy đầu: mật khẩu admin tổng nằm trong data/MAT-KHAU-ADMIN-TONG.txt'); }

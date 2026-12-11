@@ -1,0 +1,2 @@
+// dashboard.html: cùng giao diện hub nhưng có icon/tên riêng khi "Thêm vào màn hình chính", mở thẳng Dashboard Tổng.
+export const dashboardHtml = index => index.replace(/<!--pwa-->[\s\S]*?<!--\/pwa-->/, '<link rel="manifest" href="/manifest-dashboard.webmanifest"><link rel="apple-touch-icon" href="/icon-dashboard-apple.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Dashboard"><script>if (!location.hash) location.hash = "#/dashboard"</script>');
