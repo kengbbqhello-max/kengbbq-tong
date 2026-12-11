@@ -53,3 +53,7 @@ Bảng trong `tables` có thể kèm `wide: true` (chiếm cả hàng, dùng cho
 - Thông báo lỗi nằm trên cửa sổ (popover), không bị cửa sổ "Thêm quản lý" che.
 - Thêm quản lý chi nhánh: tick nhiều chi nhánh một lúc, mỗi chi nhánh một tài khoản (tên đăng nhập thêm đuôi `_mã chi nhánh`).
 - Tab "Quản trị tổng" (chỉ `tong` gốc): tạo/khóa/đặt lại mật khẩu tài khoản Tổng phụ toàn quyền (`/api/owners`, cả bản máy và cloud).
+
+## v10.2 (chờ deploy chung)
+- Tab "Sao lưu" (chỉ `tong` gốc): `POST /api/backup` xuất mọi bảng (bản cloud: toàn bộ bảng public của cả chuỗi, trừ phiên), trình duyệt mã hóa bằng mật khẩu rồi tải file `.kbbak`.
+- Công cụ trên máy (thư mục quan-ly-cua-hang/scripts): `khoi-phuc.mjs` (khôi phục), `dat-lich-sao-luu.mjs` (đổi chu kỳ tự động). Xem README của quan-ly-cua-hang.

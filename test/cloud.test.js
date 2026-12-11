@@ -110,3 +110,9 @@ test('tài khoản Tổng phụ: chỉ tong tạo; phụ toàn quyền như tong
   assert.equal((await mk({ id, active: false })).status, 200);
   assert.equal((await login()).status, 401, 'đã khóa');
 });
+
+test('sao lưu: xuất mọi bảng public (trừ phiên) cho tong gốc', async () => {
+  const d = (await call('POST', '/api/backup', {}, cookie)).data;
+  assert.ok(d.tables.hub_users.length >= 1 && d.tables.hub_branches && !('hub_sessions' in d.tables), Object.keys(d.tables).join());
+  assert.equal((await call('POST', '/api/backup', {}, '')).status, 401);
+});

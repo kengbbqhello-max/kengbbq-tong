@@ -116,6 +116,14 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
       const u = await db.get('select (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.old ?? ''), user.id); if (!u.ok) throw bad('Mật khẩu hiện tại không đúng', 403);
       await db.run(`update hub_users set pass = ${HASH} where id = ?`, pw, user.id); await db.run('delete from hub_sessions where user_id = ? and token <> ?', user.id, cookie); return json(200, { ok: true });
     }
+    if (P === '/api/backup' && M === 'POST') { // xuất toàn bộ dữ liệu (mọi trang cùng database) cho tong gốc; trình duyệt tự mã hóa bằng mật khẩu rồi mới lưu file
+      if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc sao lưu được', 403);
+      const tables = {}, so_dong = {}, loi = {};
+      for (const { tablename: t } of await db.all("select tablename from pg_tables where schemaname = 'public' and tablename not like '%sessions' order by tablename")) {
+        try { tables[t] = await db.all(`select * from "${t.replaceAll('"', '""')}"`); so_dong[t] = tables[t].length; } catch (e) { loi[t] = String(e.message || e); }
+      }
+      return json(200, { xuat_luc: new Date().toISOString(), nguon: 'hub-cloud', ghi_chu: 'Sao lưu đầy đủ mọi bảng (không gồm phiên đăng nhập). Chứa mã băm mật khẩu: giữ kín.', tables, so_dong, ...(Object.keys(loi).length ? { loi } : {}) });
+    }
     if (P === '/api/owners') { // tài khoản Tổng phụ (toàn quyền như tong): chỉ tong gốc tạo/khóa/đặt lại mật khẩu
       if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc quản lý các tài khoản Tổng', 403);
       if (M === 'GET') return json(200, await db.all("select id, username, name, active from hub_users where kind = 'owner' and username <> 'tong' order by name"));

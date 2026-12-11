@@ -151,6 +151,11 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
         const u = q1('select * from hub_users where id = ?', user.id); if (!u.totp) throw bad('Chưa bật xác thực 2 bước');
         if (!checkPw(String(body.password ?? ''), u.pass) || !totpOk(u.totp, body.code)) throw bad('Sai mật khẩu hoặc mã xác thực', 403); run("update hub_users set totp = '' where id = ?", user.id); return json(res, 200, { ok: true });
       }
+      if (P === '/api/backup' && M === 'POST') { // xuất toàn bộ dữ liệu cho tong gốc; trình duyệt tự mã hóa bằng mật khẩu rồi mới lưu file
+        if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc sao lưu được', 403);
+        const tables = {}, so_dong = {}; for (const { name } of q("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%sessions' order by name")) { tables[name] = q(`select * from "${name}"`); so_dong[name] = tables[name].length; }
+        return json(res, 200, { xuat_luc: new Date().toISOString(), nguon: 'hub-may', ghi_chu: 'Sao lưu đầy đủ mọi bảng (không gồm phiên đăng nhập). Chứa mã băm mật khẩu: giữ kín.', tables, so_dong });
+      }
       if (P === '/api/owners') { // tài khoản Tổng phụ (toàn quyền như tong): chỉ tong gốc tạo/khóa/đặt lại mật khẩu
         if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc quản lý các tài khoản Tổng', 403);
         if (M === 'GET') return json(res, 200, q("select id, username, name, active from hub_users where kind = 'owner' and username <> 'tong' order by name"));

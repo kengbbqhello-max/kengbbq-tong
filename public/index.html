@@ -61,10 +61,10 @@ async function start() {
   clearInterval(dbTimer);
   $('#app').innerHTML = `<div class="hub ${route === 'dashboard' ? 'wide' : ''}"><div class="hub-top"><a class="brand" href="#/"><img src="/logo.png" alt="Logo Kẻng BBQ"><span><b>KẺNG BBQ TỔNG</b><small>Hệ thống quản lý chuỗi</small></span></a>
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
-    <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') : '')}</nav><div id="page"></div></div>`;
+    <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
   $('#out').onclick = async () => { await api('/api/logout', {}); location.hash = ''; location.reload(); };
-  const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers, 'quan-tri': pageOwners }[route] || pageSites;
+  const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers, 'quan-tri': pageOwners, 'sao-luu': pageBackup }[route] || pageSites;
   await page().catch(e => { $('#page').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; });
 }
 addEventListener('hashchange', start);
@@ -154,6 +154,31 @@ async function pageBranches() {
   $('#add').onclick = () => form(null);
   $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
   $('#resync').onclick = safe(async () => { await api('/api/sync', { site: 'nhansu' }); toast('Đã gửi lại danh sách chi nhánh (kèm QL Khách Hàng nếu đang chạy)'); });
+}
+
+// ---------- Sao lưu ngay: tải toàn bộ dữ liệu, trình duyệt mã hóa bằng mật khẩu (PBKDF2 + AES-GCM) rồi lưu file .kbbak. Khôi phục: scripts/khoi-phuc.mjs ----------
+const b64 = u8 => btoa(String.fromCharCode(...u8)); // shortcut: String.fromCharCode(...) hợp với file vài MB; sao lưu rất lớn cần cắt khúc
+async function encryptBackup(obj, password) {
+  const enc = new TextEncoder(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 200000;
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj))));
+  return JSON.stringify({ kengbbq_backup: 1, kdf: 'PBKDF2-SHA256', iter, salt: b64(salt), iv: b64(iv), data: b64(data) });
+}
+async function pageBackup() {
+  if (me.user.username !== 'tong') return void ($('#page').innerHTML = '<p class="muted">Chỉ tài khoản tong gốc xem được mục này.</p>');
+  const last = localStorage.getItem('lastBackup');
+  $('#page').innerHTML = `<div class="page-head"><h1>Sao lưu</h1></div>
+    <div class="card"><h2>Sao lưu ngay</h2><p class="muted">Tải toàn bộ dữ liệu của cả chuỗi (mọi trang quản trị) về máy này thành một file đã mã hóa. Hãy nhớ mật khẩu: mất mật khẩu thì không mở lại được file.</p>
+    <form id="f"><p><label>Mật khẩu bảo vệ file (tối thiểu 8 ký tự)</label><input id="p1" type="password" autocomplete="new-password" minlength="8" required></p>
+    <p><label>Nhập lại mật khẩu</label><input id="p2" type="password" autocomplete="new-password" minlength="8" required></p>
+    <button class="primary">${ic('key')} Sao lưu ngay</button> <span class="muted" id="st">${last ? 'Lần gần nhất trên máy này: ' + esc(last) : ''}</span></form></div>
+    <div class="card"><h2>Sao lưu định kỳ tự động</h2><p class="muted">Chạy trên máy tính của anh (không chạy trên web): tác vụ Windows tự lưu vào <b>Documents\\KengBBQ-SaoLuu</b> khi máy bật. Đổi chu kỳ bằng lệnh <b>node scripts/dat-lich-sao-luu.mjs 24h</b> (các mức: 6h, 12h, 24h, 48h, 7d; "xem" để xem mức hiện tại) trong thư mục quan-ly-cua-hang.</p>
+    <h2>Khôi phục</h2><p class="muted">Nếu Supabase bị mất dữ liệu: tạo lại bảng bằng các file SQL, rồi chạy <b>node scripts/khoi-phuc.mjs đường-dẫn-file</b> (mặc định chỉ xem trước, thêm <b>--db</b> và <b>--thuc-hien</b> mới ghi). File <b>.kbbak</b> sẽ hỏi mật khẩu đã đặt ở trên.</p></div>`;
+  $('#f').onsubmit = safe(async e => { e.preventDefault(); const pw = $('#p1').value; if (pw !== $('#p2').value) throw new Error('Hai mật khẩu chưa giống nhau'); $('#st').textContent = 'Đang sao lưu...';
+    const data = await api('/api/backup', {}), blob = new Blob([await encryptBackup(data, pw)], { type: 'application/octet-stream' }), a = document.createElement('a'), t = new Date(), p = n => String(n).padStart(2, '0'), stamp = `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}_${p(t.getHours())}-${p(t.getMinutes())}`;
+    a.href = URL.createObjectURL(blob); a.download = 'sao-luu-tong-' + stamp + '.kbbak'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    const n = Object.values(data.so_dong).reduce((s, x) => s + x, 0); localStorage.setItem('lastBackup', stamp.replace('_', ' ').replace(/(\d\d)-(\d\d)$/, '$1:$2')); $('#st').textContent = `Đã tải file (${Object.keys(data.tables).length} bảng, ${n} dòng). Hãy cất ở nơi an toàn.`; $('#f').reset();
+    if (data.loi) toast('Có bảng không đọc được: ' + Object.keys(data.loi).join(', '), true); });
 }
 
 // ---------- Tài khoản Tổng phụ: toàn quyền như tong, do tong gốc tạo ----------

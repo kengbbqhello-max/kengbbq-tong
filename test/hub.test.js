@@ -210,3 +210,15 @@ test('tài khoản Tổng phụ: chỉ tong tạo; phụ có toàn quyền như 
   assert.equal((await call('POST', '/api/login', { username: 'tong2', password: 'abcdefgh' })).status, 401, 'đã khóa');
   close();
 });
+
+test('sao lưu: chỉ tong gốc xuất được, có đủ bảng, không lộ bảng phiên', async () => {
+  const { call, close } = await boot(true);
+  await call('POST', '/api/login', { username: 'tong', password: 'demo1234' });
+  const d = (await call('POST', '/api/backup', {})).data;
+  assert.ok(d.tables.hub_users.length >= 1 && d.tables.branches && !d.tables.sessions, Object.keys(d.tables).join());
+  assert.equal(d.so_dong.hub_users, d.tables.hub_users.length);
+  await call('POST', '/api/owners', { username: 'tong2', name: 'P', password: 'abcdefgh' });
+  await call('POST', '/api/login', { username: 'tong2', password: 'abcdefgh' });
+  assert.equal((await call('POST', '/api/backup', {})).status, 403);
+  close();
+});
