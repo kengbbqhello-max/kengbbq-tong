@@ -143,8 +143,8 @@ async function pageDashboard() {
 async function pageBranches() {
   const list = await api('/api/branches');
   $('#page').innerHTML = `<div class="page-head"><h1>Chi nhánh</h1><button class="primary" id="add">${ic('plus')} Thêm chi nhánh</button></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Tên chi nhánh</th><th>Địa chỉ</th><th>Trạng thái</th><th></th></tr></thead>
-    <tbody>${list.map(b => `<tr class="${b.active ? '' : 'off'}"><td><b>${esc(b.name)}</b></td><td>${esc(b.address) || '<span class="muted">—</span>'}</td><td>${b.active ? '<span class="badge ok">Đang hoạt động</span>' : '<span class="badge bad">Đã tắt</span>'}</td><td class="num"><button class="sm" data-e="${b.id}">Sửa</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có chi nhánh nào.</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th title="Số này dùng để nối khách hàng ở Kho Tổng với chi nhánh">Số</th><th>Tên chi nhánh</th><th>Địa chỉ</th><th>Trạng thái</th><th></th></tr></thead>
+    <tbody>${list.map(b => `<tr class="${b.active ? '' : 'off'}"><td><b>${b.id}</b></td><td><b>${esc(b.name)}</b></td><td>${esc(b.address) || '<span class="muted">—</span>'}</td><td>${b.active ? '<span class="badge ok">Đang hoạt động</span>' : '<span class="badge bad">Đã tắt</span>'}</td><td class="num"><button class="sm" data-e="${b.id}">Sửa</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có chi nhánh nào.</td></tr>'}</tbody></table></div>
     <p class="muted">Chi nhánh tạo ở đây sẽ tự được gửi sang QL Nhân Sự, kèm ca làm và chức vụ mặc định để quản lý chi nhánh chỉnh lại. Tắt chi nhánh sẽ ẩn nó, không xóa dữ liệu.</p>
     <button class="sm" id="resync">${ic('undo')} Gửi lại danh sách chi nhánh sang QL Nhân Sự</button></div>`;
   const form = b => { const d = modal(`<h2>${b ? 'Sửa chi nhánh' : 'Thêm chi nhánh'}</h2><form id="f"><p><label>Tên chi nhánh</label><input id="n" value="${esc(b?.name || '')}" placeholder="Kẻng BBQ Quận 7" required></p>
