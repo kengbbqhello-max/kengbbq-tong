@@ -111,6 +111,11 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
       if (!u.ok || !await totpOk(u.totp, body.code)) throw bad('Sai mật khẩu hoặc mã xác thực', 403);
       await db.run("update hub_users set totp = '' where id = ?", user.id); return json(200, { ok: true });
     }
+    if (P === '/api/password' && M === 'POST') { // đổi mật khẩu của chính mình; các phiên khác bị đăng xuất, phiên hiện tại giữ nguyên
+      const pw = String(body.password ?? ''); if (pw.length < 8) throw bad('Mật khẩu mới tối thiểu 8 ký tự');
+      const u = await db.get('select (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.old ?? ''), user.id); if (!u.ok) throw bad('Mật khẩu hiện tại không đúng', 403);
+      await db.run(`update hub_users set pass = ${HASH} where id = ?`, pw, user.id); await db.run('delete from hub_sessions where user_id = ? and token <> ?', user.id, cookie); return json(200, { ok: true });
+    }
     if (P === '/api/managers' && M === 'GET') return json(200, await managers());
     if (P === '/api/managers' && M === 'POST') return json(200, { id: await saveManager(body) });
     if (P === '/api/branches' && M === 'GET') return json(200, await allBranches());

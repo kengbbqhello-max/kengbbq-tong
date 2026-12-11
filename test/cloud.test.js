@@ -84,3 +84,16 @@ test('dashboard gọi /internal/summary của từng trang, trang lỗi chỉ b�
   calls.length = 0; const d = (await call('GET', '/api/dashboard?days=7')).data;
   assert.equal(d.sites.length, 1); assert.equal(calls[0].url, 'https://kho.test/internal/summary?days=7&branch=0'); assert.equal(d.sites[0].ok, true);
 });
+
+test('đổi mật khẩu: sai mật khẩu cũ bị chặn, mật khẩu mới ngắn bị chặn, đổi xong đăng nhập bằng mật khẩu mới và phiên khác bị đăng xuất', async () => {
+  const other = (await handle(new Request('https://hub.test/api/login', { method: 'POST', body: JSON.stringify({ username: 'tong', password: 'matkhau1', otp: await totpAt((await pg.query("select totp from hub_users where username = 'tong'")).rows[0].totp) }) }), { env, db, sites })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('GET', '/api/me', null, other)).status, 200);
+  assert.equal((await call('POST', '/api/password', { old: 'sai', password: 'matkhaumoi1' })).status, 403);
+  assert.equal((await call('POST', '/api/password', { old: 'matkhau1', password: 'ngan' })).status, 400);
+  assert.equal((await call('POST', '/api/password', { old: 'matkhau1', password: 'matkhaumoi1' })).status, 200);
+  assert.equal((await call('GET', '/api/me')).status, 200);               // phiên đang dùng giữ nguyên
+  assert.equal((await call('GET', '/api/me', null, other)).status, 401);  // phiên khác bị đăng xuất
+  const otp = await totpAt((await pg.query("select totp from hub_users where username = 'tong'")).rows[0].totp);
+  assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhau1', otp }, 'x=1')).status, 401);
+  assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhaumoi1', otp }, 'x=1')).status, 200);
+});
