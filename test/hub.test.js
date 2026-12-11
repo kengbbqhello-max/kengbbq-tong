@@ -191,3 +191,22 @@ test('quản lý chi nhánh đăng nhập ở hub: chỉ thấy/vào trang đư�
   await call('POST', '/api/logout', {}); assert.equal((await call('POST', '/api/login', { username: 'qlx', password: 'abcdef' })).status, 401, 'bị khóa');
   close();
 });
+
+test('tài khoản Tổng phụ: chỉ tong tạo; phụ có toàn quyền như tong nhưng không quản lý được tài khoản Tổng', async () => {
+  const { call, close } = await boot(true);
+  await call('POST', '/api/login', { username: 'tong', password: 'demo1234' });
+  const mk = b => call('POST', '/api/owners', { username: 'tong2', name: 'Tổng phụ', password: 'abcdefgh', ...b });
+  assert.equal((await mk({ password: 'abc' })).status, 400, 'mật khẩu ngắn');
+  assert.equal((await mk({ username: 'tong' })).status, 400, 'trùng tên');
+  const id = (await mk()).data.id; assert.ok(id);
+  assert.deepEqual((await call('GET', '/api/owners')).data.map(o => o.username), ['tong2']);
+  const sub = await call('POST', '/api/login', { username: 'tong2', password: 'abcdefgh' }); assert.equal(sub.status, 200);
+  assert.equal((await call('GET', '/api/branches')).status, 200, 'toàn quyền như tong');
+  assert.equal((await call('GET', '/api/managers')).status, 200);
+  assert.equal((await call('GET', '/api/owners')).status, 403, 'tài khoản phụ không quản lý tài khoản Tổng');
+  assert.equal((await call('POST', '/api/owners', { username: 'tong3', name: 'x', password: 'abcdefgh' })).status, 403);
+  await call('POST', '/api/login', { username: 'tong', password: 'demo1234' });
+  assert.equal((await mk({ id, active: false })).status, 200);
+  assert.equal((await call('POST', '/api/login', { username: 'tong2', password: 'abcdefgh' })).status, 401, 'đã khóa');
+  close();
+});

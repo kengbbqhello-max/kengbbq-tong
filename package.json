@@ -1,6 +1,6 @@
 {
   "name": "keng-tong",
-  "version": "10.0.0",
+  "version": "10.1.0",
   "private": true,
   "description": "KẺNG BBQ TỔNG: cửa vào của chuỗi, đăng nhập rồi chọn trang quản trị (Kho Tổng, QL Nhân Sự, ...).",
   "type": "module",

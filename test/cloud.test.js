@@ -97,3 +97,16 @@ test('đổi mật khẩu: sai mật khẩu cũ bị chặn, mật khẩu mới 
   assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhau1', otp }, 'x=1')).status, 401);
   assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhaumoi1', otp }, 'x=1')).status, 200);
 });
+
+test('tài khoản Tổng phụ: chỉ tong tạo; phụ toàn quyền như tong nhưng không quản lý tài khoản Tổng', async () => {
+  const tong = cookie, mk = b => call('POST', '/api/owners', { username: 'tong2', name: 'Tổng phụ', password: 'abcdefgh', ...b }, tong);
+  assert.equal((await mk({ password: 'abc' })).status, 400);
+  const id = (await mk()).data.id; assert.ok(id);
+  assert.equal((await mk()).status, 400, 'trùng tên');
+  const login = async () => (await handle(new Request('https://hub.test/api/login', { method: 'POST', body: JSON.stringify({ username: 'tong2', password: 'abcdefgh' }) }), { env, db, sites }));
+  const r = await login(); assert.equal(r.status, 200); const sub = r.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('GET', '/api/branches', null, sub)).status, 200);
+  assert.equal((await call('GET', '/api/owners', null, sub)).status, 403);
+  assert.equal((await mk({ id, active: false })).status, 200);
+  assert.equal((await login()).status, 401, 'đã khóa');
+});

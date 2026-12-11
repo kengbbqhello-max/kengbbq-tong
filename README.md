@@ -48,3 +48,8 @@ Bảng trong `tables` có thể kèm `wide: true` (chiếm cả hàng, dùng cho
 - Ô "Chọn Danh Mục": chọn xem một trang (Kho Tổng, QL Nhân Sự, QL Khách Hàng, KIỂM KHO CN, TÀI CHÍNH); hộp "Cần chú ý" lọc theo.
 - Mỗi trang con có thêm: lịch tuần (QL Nhân Sự), hàng kiểm tồn hôm nay và hàng cần nhập (KIỂM KHO CN), chi tiêu các chi nhánh (TÀI CHÍNH).
 - Các trang con chỉ trả thêm dữ liệu đọc, không đổi dữ liệu cũ. Chưa trang nào trong số này đưa lên web thật (chỉ Kho Tổng đang chạy trên cloud, và bản cloud chưa có `/internal/summary`).
+
+## v10.1 (chờ deploy chung)
+- Thông báo lỗi nằm trên cửa sổ (popover), không bị cửa sổ "Thêm quản lý" che.
+- Thêm quản lý chi nhánh: tick nhiều chi nhánh một lúc, mỗi chi nhánh một tài khoản (tên đăng nhập thêm đuôi `_mã chi nhánh`).
+- Tab "Quản trị tổng" (chỉ `tong` gốc): tạo/khóa/đặt lại mật khẩu tài khoản Tổng phụ toàn quyền (`/api/owners`, cả bản máy và cloud).

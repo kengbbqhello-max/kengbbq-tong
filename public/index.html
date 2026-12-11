@@ -61,10 +61,10 @@ async function start() {
   clearInterval(dbTimer);
   $('#app').innerHTML = `<div class="hub ${route === 'dashboard' ? 'wide' : ''}"><div class="hub-top"><a class="brand" href="#/"><img src="/logo.png" alt="Logo Kẻng BBQ"><span><b>KẺNG BBQ TỔNG</b><small>Hệ thống quản lý chuỗi</small></span></a>
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
-    <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh')}</nav><div id="page"></div></div>`;
+    <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
   $('#out').onclick = async () => { await api('/api/logout', {}); location.hash = ''; location.reload(); };
-  const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers }[route] || pageSites;
+  const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers, 'quan-tri': pageOwners }[route] || pageSites;
   await page().catch(e => { $('#page').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; });
 }
 addEventListener('hashchange', start);
@@ -154,6 +154,24 @@ async function pageBranches() {
   $('#add').onclick = () => form(null);
   $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
   $('#resync').onclick = safe(async () => { await api('/api/sync', { site: 'nhansu' }); toast('Đã gửi lại danh sách chi nhánh (kèm QL Khách Hàng nếu đang chạy)'); });
+}
+
+// ---------- Tài khoản Tổng phụ: toàn quyền như tong, do tong gốc tạo ----------
+async function pageOwners() {
+  if (me.user.username !== 'tong') return void ($('#page').innerHTML = '<p class="muted">Chỉ tài khoản tong gốc xem được mục này.</p>');
+  const list = await api('/api/owners');
+  $('#page').innerHTML = `<div class="page-head"><h1>Quản trị tổng</h1><button class="primary" id="add">${ic('plus')} Thêm tài khoản Tổng</button></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Trạng thái</th><th></th></tr></thead>
+    <tbody>${list.map(o => `<tr class="${o.active ? '' : 'off'}"><td><b>${esc(o.name)}</b></td><td>${esc(o.username)}</td><td>${o.active ? '<span class="badge ok">Đang dùng</span>' : '<span class="badge bad">Đã khóa</span>'}</td><td class="num"><button class="sm" data-e="${o.id}">Sửa / đặt lại mật khẩu</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có tài khoản Tổng phụ nào.</td></tr>'}</tbody></table></div>
+    <p class="muted">Tài khoản Tổng phụ có quyền như tong: thấy mọi trang, Dashboard, chi nhánh, tài khoản và vào thẳng các trang con không cần đăng nhập lại. Chỉ tong gốc thấy mục này nên chỉ tong tạo, khóa hay đặt lại mật khẩu được. Mỗi người nên có một tài khoản riêng và bật xác thực 2 bước ở nút Bảo mật.</p></div>`;
+  const form = o => { const d = modal(`<h2>${o ? 'Sửa tài khoản Tổng' : 'Thêm tài khoản Tổng'}</h2><form id="f"><p><label>Họ tên</label><input id="n" value="${esc(o?.name || '')}" required></p>
+    ${o ? `<p class="muted">Tên đăng nhập: <b>${esc(o.username)}</b></p>` : '<p><label>Tên đăng nhập (chữ không dấu)</label><input id="u" autocomplete="off" required></p>'}
+    <p><label>${o ? 'Mật khẩu mới (để trống nếu không đổi)' : 'Mật khẩu (tối thiểu 8 ký tự)'}</label><input id="p" type="password" autocomplete="new-password" minlength="8" ${o ? '' : 'required'}></p>
+    ${o ? `<label class="check"><input type="checkbox" id="act" ${o.active ? 'checked' : ''}> Đang dùng (bỏ chọn để khóa)</label>` : ''}
+    <div class="row"><button type="button" data-close>Hủy</button><button class="primary">Lưu</button></div></form>`);
+    $('#f', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/owners', { id: o?.id, username: o ? undefined : $('#u', d).value, name: $('#n', d).value, password: $('#p', d).value, active: o ? $('#act', d).checked : true }); d.close(); toast('Đã lưu'); pageOwners(); }); };
+  $('#add').onclick = () => form(null);
+  $$('[data-e]').forEach(b => b.onclick = () => form(list.find(x => x.id === Number(b.dataset.e))));
 }
 
 // ---------- Quản lý chi nhánh đăng nhập ở hub: chọn trang nào được vào ----------

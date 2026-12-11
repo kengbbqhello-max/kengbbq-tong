@@ -116,6 +116,20 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
       const u = await db.get('select (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.old ?? ''), user.id); if (!u.ok) throw bad('Mật khẩu hiện tại không đúng', 403);
       await db.run(`update hub_users set pass = ${HASH} where id = ?`, pw, user.id); await db.run('delete from hub_sessions where user_id = ? and token <> ?', user.id, cookie); return json(200, { ok: true });
     }
+    if (P === '/api/owners') { // tài khoản Tổng phụ (toàn quyền như tong): chỉ tong gốc tạo/khóa/đặt lại mật khẩu
+      if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc quản lý các tài khoản Tổng', 403);
+      if (M === 'GET') return json(200, await db.all("select id, username, name, active from hub_users where kind = 'owner' and username <> 'tong' order by name"));
+      const id = Number(body.id) || 0, old = id ? await db.get("select * from hub_users where id = ? and kind = 'owner' and username <> 'tong'", id) : null; if (id && !old) throw bad('Không tìm thấy tài khoản', 404);
+      const username = old ? old.username : str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), password = String(body.password ?? ''), active = body.active === false ? 0 : 1;
+      if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chữ không dấu, số, . _ -');
+      if (!old && await db.get('select 1 from hub_users where username = ?', username)) throw bad('Đã có người dùng tên đăng nhập này');
+      if ((!old || password) && password.length < 8) throw bad('Mật khẩu tối thiểu 8 ký tự');
+      let uid = id;
+      if (old) { await db.run('update hub_users set name = ?, active = ? where id = ?', name, active, id); if (password) await db.run(`update hub_users set pass = ${HASH} where id = ?`, password, id); }
+      else uid = await db.insert(`insert into hub_users (username, name, pass, kind, active) values (?, ?, ${HASH}, 'owner', ?)`, username, name, password, active);
+      if (password || !active) await db.run('delete from hub_sessions where user_id = ?', uid);
+      return json(200, { id: uid });
+    }
     if (P === '/api/managers' && M === 'GET') return json(200, await managers());
     if (P === '/api/managers' && M === 'POST') return json(200, { id: await saveManager(body) });
     if (P === '/api/branches' && M === 'GET') return json(200, await allBranches());

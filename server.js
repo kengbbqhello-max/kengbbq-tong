@@ -151,6 +151,20 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
         const u = q1('select * from hub_users where id = ?', user.id); if (!u.totp) throw bad('Chưa bật xác thực 2 bước');
         if (!checkPw(String(body.password ?? ''), u.pass) || !totpOk(u.totp, body.code)) throw bad('Sai mật khẩu hoặc mã xác thực', 403); run("update hub_users set totp = '' where id = ?", user.id); return json(res, 200, { ok: true });
       }
+      if (P === '/api/owners') { // tài khoản Tổng phụ (toàn quyền như tong): chỉ tong gốc tạo/khóa/đặt lại mật khẩu
+        if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc quản lý các tài khoản Tổng', 403);
+        if (M === 'GET') return json(res, 200, q("select id, username, name, active from hub_users where kind = 'owner' and username <> 'tong' order by name"));
+        const id = Number(body.id) || 0, old = id ? q1("select * from hub_users where id = ? and kind = 'owner' and username <> 'tong'", id) : null; if (id && !old) throw bad('Không tìm thấy tài khoản', 404);
+        const username = old ? old.username : str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), password = String(body.password ?? ''), active = body.active === false ? 0 : 1;
+        if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chữ không dấu, số, . _ -');
+        if (!old && q1('select 1 from hub_users where username = ?', username)) throw bad('Đã có người dùng tên đăng nhập này');
+        if ((!old || password) && password.length < 8) throw bad('Mật khẩu tối thiểu 8 ký tự');
+        let uid = id;
+        if (old) { run('update hub_users set name = ?, active = ? where id = ?', name, active, id); if (password) run('update hub_users set pass = ? where id = ?', hashPw(password), id); }
+        else uid = Number(run("insert into hub_users (username, name, pass, kind, active) values (?, ?, ?, 'owner', ?)", username, name, hashPw(password), active).lastInsertRowid);
+        if (password || !active) run('delete from sessions where user_id = ?', uid);
+        return json(res, 200, { id: uid });
+      }
       if (P === '/api/managers' && M === 'GET') return json(res, 200, managers());
       if (P === '/api/managers' && M === 'POST') return json(res, 200, { id: await saveManager(body) });
       if (P === '/api/branches' && M === 'GET') return json(res, 200, allBranches());
