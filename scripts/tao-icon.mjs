@@ -16,6 +16,7 @@ const ICONS = [
   { id: 'kho',       dir: 'quan-ly-cua-hang/public',   name: 'icon', mode: 'mono', bg: '#47382b', fg: '#d2b184' },
   { id: 'khachhang', dir: 'keng-kh/public',            name: 'icon', mode: 'key',  bg: '#2f4a38' },
   { id: 'nhansu',    dir: 'keng-nv/public-admin',      name: 'icon', mode: 'mono', bg: '#d2b184', fg: '#f7ecd9' },
+  { id: 'nhanvien',  dir: 'keng-nv/public-staff',     name: 'icon', mode: 'tile', scale: 1 }, // logo gốc nguyên bản
   { id: 'taichinh',  dir: 'keng-taichinh/public',      name: 'icon', mode: 'key',  bg: '#12315f' },
   { id: 'kiemkho',   dir: 'keng-kiemkho/public',       name: 'icon', mode: 'mono', bg: '#c9692f', fg: '#f7ecd9' },
   { id: 'dashboard', dir: 'keng-tong/public',          name: 'icon-dashboard', mode: 'mono', bg: '#000000', fg: '#b4693f' },
@@ -48,7 +49,7 @@ const sample = (x, y) => { x = Math.min(Math.max(x, 0), logo.w - 1.001); y = Mat
 const EDGE = 12; // mép ảnh gốc có vệt lệch màu, coi như nền
 const bbox = (() => { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (let y = EDGE; y < logo.h - EDGE; y += 2) for (let x = EDGE; x < logo.w - EDGE; x += 2) { const i = (y * logo.w + x) * 3; if (Math.hypot(logo.px[i] - B[0], logo.px[i + 1] - B[1], logo.px[i + 2] - B[2]) > 45) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } } return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }; })();
 function draw(S, { mode, bg, fg }, scale) {
-  const out = Buffer.alloc(S * S * 3), N = hex(bg), F = fg && hex(fg), tile = mode === 'tile', side = tile ? S * scale : S, off = (S - side) / 2, win = tile ? logo.w : bbox.w / scale, x0 = tile ? 0 : bbox.cx - win / 2, y0 = tile ? 0 : bbox.cy - win / 2, step = win / side, SS = 3, r = side * 0.18; // tile: cả logo thu nhỏ, bo góc (r); còn lại: cắt sát hình logo, hình chiếm `scale` bề rộng icon
+  const out = Buffer.alloc(S * S * 3), N = bg ? hex(bg) : B, F = fg && hex(fg), tile = mode === 'tile', side = tile ? S * scale : S, off = (S - side) / 2, win = tile ? logo.w : bbox.w / scale, x0 = tile ? 0 : bbox.cx - win / 2, y0 = tile ? 0 : bbox.cy - win / 2, step = win / side, SS = 3, r = side * 0.18; // tile: cả logo thu nhỏ, bo góc (r); còn lại: cắt sát hình logo, hình chiếm `scale` bề rộng icon
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     let acc = [0, 0, 0];
     for (let sy = 0; sy < SS; sy++) for (let sx = 0; sx < SS; sx++) {
@@ -69,11 +70,11 @@ function draw(S, { mode, bg, fg }, scale) {
 const only = process.argv[2] === 'xem';
 if (only) { // ảnh gộp để xem thử: mỗi icon 256 px, 4 cột
   const S = 256, cols = 4, rows = Math.ceil(ICONS.length / cols), W = cols * (S + 24) + 24, H = rows * (S + 24) + 24, sheet = Buffer.alloc(W * H * 3, 235);
-  ICONS.forEach((ic, i) => { const px = draw(S, ic, ic.mode === 'tile' ? 0.78 : 0.74), ox = 24 + (i % cols) * (S + 24), oy = 24 + Math.floor(i / cols) * (S + 24); for (let y = 0; y < S; y++) px.copy(sheet, ((oy + y) * W + ox) * 3, y * S * 3, (y + 1) * S * 3); });
+  ICONS.forEach((ic, i) => { const px = draw(S, ic, ic.scale || (ic.mode === 'tile' ? 0.78 : 0.74)), ox = 24 + (i % cols) * (S + 24), oy = 24 + Math.floor(i / cols) * (S + 24); for (let y = 0; y < S; y++) px.copy(sheet, ((oy + y) * W + ox) * 3, y * S * 3, (y + 1) * S * 3); });
   fs.writeFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'xem-thu-icon.png'), writePng(W, H, sheet)); console.log('Đã tạo scripts/xem-thu-icon.png');
 } else for (const ic of ICONS) {
   const dir = path.join(ROOT, ic.dir); if (!fs.existsSync(dir)) { console.log('Bỏ qua (không thấy thư mục):', ic.dir); continue; }
   const files = ic.name === 'icon' ? [['icon-512.png', 512], ['icon-192.png', 192], ['apple-touch-icon.png', 180]] : [[ic.name + '-512.png', 512], [ic.name + '-192.png', 192], [ic.name + '-apple.png', 180]];
-  for (const [f, S] of files) fs.writeFileSync(path.join(dir, f), writePng(S, S, draw(S, ic, ic.mode === 'tile' ? 0.78 : 0.74)));
+  for (const [f, S] of files) fs.writeFileSync(path.join(dir, f), writePng(S, S, draw(S, ic, ic.scale || (ic.mode === 'tile' ? 0.78 : 0.74))));
   console.log('Đã tạo icon', ic.id, '→', ic.dir);
 }
