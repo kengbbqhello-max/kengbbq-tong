@@ -52,7 +52,7 @@ function modal(html) { const d = document.createElement('dialog'); d.className =
 
 let me;
 async function start() {
-  try { me = await api('/api/me'); } catch (e) { return login(e.hint); }
+  try { me = await api('/api/me'); } catch (e) { Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); return login(e.hint); }
   const mgr = me.user.kind === 'manager';
   if (mgr && me.sites.length === 1) { try { return void location.replace((await api('/api/sso', { site: me.sites[0].id })).url); } catch (e) { toast(e.message, true); } } // quản lý chỉ được một trang: vào thẳng, không hiện gì thêm
   document.body.className = ''; $('#app').style.display = '';
@@ -92,7 +92,7 @@ async function pageSites() {
 }
 
 // ---------- Dashboard Tổng: đọc /api/dashboard (hub gọi /internal/summary của từng trang con), tự làm mới mỗi 60 giây ----------
-let dbTimer, dbDays = 7, dbBranch = 0, dbHub = "";
+let dbTimer, dbSeq = 0, dbDays = 7, dbBranch = 0, dbHub = "";
 const fmtV = (v, f) => v === null || v === undefined || v === '' ? '—' : f === 'vnd' ? Number(v).toLocaleString('vi-VN') + ' đ' : f === '%' ? v + '%' : f === 'h' ? Number(v).toLocaleString('vi-VN') + ' giờ' : typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v);
 const cell = c => c && typeof c === 'object' ? fmtV(c.v, c.fmt) : c === null || c === '' ? '—' : esc(c);
 const COLORS = ['#8b5e3c', '#e08a3c', '#5b8a72'];
@@ -118,26 +118,34 @@ function sectionHtml(s) {
       <tbody>${t.rows.map((r, n) => `<tr ${t.limit && n >= t.limit ? 'class="extra" hidden' : ''}>${r.map(c => `<td>${cell(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.cols.length}" class="empty">Không có dữ liệu</td></tr>`}</tbody></table></div>${t.limit && t.rows.length > t.limit ? `<button class="sm more" data-more>Xem thêm (${t.rows.length - t.limit} dòng)</button>` : ''}</div>`).join('')}</div></section>`;
 }
 async function pageDashboard() {
-  const draw = async first => {
-    const d = await api(`/api/dashboard?days=${dbDays}&branch=${dbBranch}`);
-    if (!$('#db')) return;
+  const draw = async (cached, fresh) => { // cached: hiện ngay số lần trước trong lúc chờ số mới
+    const url = `/api/dashboard?days=${dbDays}&branch=${dbBranch}`, key = 'swr:' + me.user.username + ':' + url, n = ++dbSeq;
+    const old = cached && localStorage.getItem(key); if (old) paint(JSON.parse(old), true);
+    const d = await api(url + (fresh ? '&fresh=1' : ''));
+    if (n !== dbSeq || !$('#db')) return;
+    try { localStorage.setItem(key, JSON.stringify(d)); } catch {}
+    paint(d);
+  };
+  const paint = (d, stale) => {
     const all = d.sites; if (!all.some(s => s.id === dbHub)) dbHub = '';
     $('#dbh').innerHTML = '<option value="">Chọn Danh Mục</option>' + all.map(s => `<option value="${esc(s.id)}" ${s.id === dbHub ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
     d.sites = dbHub ? all.filter(s => s.id === dbHub) : all;
     const alerts = d.sites.flatMap(s => s.ok ? s.data.alerts.map(a => ({ ...a, site: s.name })) : [{ level: 'bad', site: s.name, text: s.error }]);
     $('#db').innerHTML = `<div class="card db-alerts"><h2>${gi('alert')} Cần chú ý</h2>${alerts.length ? `<ul>${alerts.map(a => `<li class="${a.level}"><b>${esc(a.site)}:</b> ${esc(a.text)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Mọi thứ đang ổn, chưa có cảnh báo.</p>'}</div>${d.sites.map(sectionHtml).join('')}`;
-    $('#upd').textContent = 'Cập nhật lúc ' + new Date(d.at).toLocaleTimeString('vi-VN') + ' · tự làm mới mỗi 60 giây';
+    $('#upd').textContent = (stale ? 'Đang cập nhật… số lúc ' : 'Cập nhật lúc ') + new Date(d.at).toLocaleTimeString('vi-VN') + (stale ? '' : ' · tự làm mới mỗi 60 giây');
     $$('[data-more]').forEach(b => b.onclick = () => { const card = b.closest('.card'), open = b.dataset.more === 'open'; $$('tr.extra', card).forEach(r => r.hidden = open); b.dataset.more = open ? '' : 'open'; b.textContent = open ? 'Xem thêm (' + $$('tr.extra', card).length + ' dòng)' : 'Thu gọn'; });
     $$('[data-csv]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.csv.split(':'), t = d.sites.find(x => x.id === id).data.tables[Number(i)]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvOf(t.cols, t.rows)], { type: 'text/csv;charset=utf-8' })); a.download = `${id}-${t.title.replace(/\s+/g, '-')}.csv`; a.click(); URL.revokeObjectURL(a.href); });
   };
-  const brs = (await api('/api/branches')).filter(b => b.active);
+  const bk = 'swr:' + me.user.username + ':branches', freshBrs = api('/api/branches').then(l => (localStorage.setItem(bk, JSON.stringify(l)), l));
+  freshBrs.catch(() => {});
+  const brs = (JSON.parse(localStorage.getItem(bk) || 'null') || await freshBrs).filter(b => b.active);
   $('#page').innerHTML = `<h1>Dashboard Tổng</h1><p class="lead">Số liệu đọc trực tiếp từ các trang quản trị, chỉ để xem. Kho Tổng được tách riêng như một chi nhánh: chọn "Kho Tổng" để chỉ xem kho, chọn một chi nhánh thì ẩn Kho Tổng.</p>
     <div class="db-bar"><div class="tabs">${[[1, 'Hôm nay'], [7, '7 ngày'], [30, '30 ngày']].map(([n, l]) => `<button data-d="${n}" class="${dbDays === n ? 'on' : ''}">${l}</button>`).join('')}</div>
       <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
       <button class="sm" id="dbr">${ic('undo')} Làm mới</button><button class="sm" id="dbp">In / lưu PDF</button><span class="upd" id="upd">Đang tải…</span></div><div id="db"><div class="card empty">Đang tải số liệu…</div></div>`;
   $$('[data-d]').forEach(b => b.onclick = () => { dbDays = Number(b.dataset.d); pageDashboard(); });
-  $('#dbh').onchange = e => { dbHub = e.target.value; draw(); }; $('#dbb').onchange = e => { dbBranch = e.target.value === 'kho' ? 'kho' : Number(e.target.value); draw(); }; $('#dbr').onclick = safe(draw); $('#dbp').onclick = () => print();
-  await draw(); dbTimer = setInterval(() => draw().catch(() => {}), 60000);
+  $('#dbh').onchange = e => { dbHub = e.target.value; draw(true); }; $('#dbb').onchange = e => { dbBranch = e.target.value === 'kho' ? 'kho' : Number(e.target.value); draw(true); }; $('#dbr').onclick = safe(() => draw(false, true)); $('#dbp').onclick = () => print();
+  await draw(true); dbTimer = setInterval(() => draw().catch(() => {}), 60000);
 }
 
 async function pageBranches() {

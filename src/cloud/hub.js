@@ -12,6 +12,7 @@ const USERNAME = /^[a-z0-9._-]{3,30}$/;
 const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong Postgres: Worker gói Free chỉ có 10ms CPU
 const fails = new Map(); // shortcut: đếm đăng nhập sai trong RAM từng isolate Cloudflare, mất khi bị thu hồi; muốn chặt hơn thì bật Rate limiting của Cloudflare
 
+const dbCache = new Map();
 export async function handle(request, { env, db, assets, sites = SITES }) {
   const url = new URL(request.url), P = url.pathname, M = request.method, syncSecret = env.SYNC_SECRET || '', demo = env.DEMO === '1';
   if (!P.startsWith('/api/')) return assets ? assets(request) : new Response('Không tìm thấy', { status: 404 });
@@ -156,7 +157,8 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     if (P === '/api/dashboard' && M === 'GET') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 90), bp = url.searchParams.get('branch'), hq = bp === 'kho', branch = hq ? 0 : Number(bp) || 0;
       const list = sites.filter(s => s.summary_url && (s.scope === 'hq' ? hq || !branch : !hq));
-      const got = await Promise.all(list.map(async s => {
+      const key = days + '|' + branch + '|' + list.map(s => s.summary_url).join(), hit = url.searchParams.get('fresh') ? null : dbCache.get(key); // nhớ tạm 45 giây, nút Làm mới bỏ qua
+      const got = hit && Date.now() - hit.t < 45e3 ? hit.got : await Promise.all(list.map(async s => {
         const head = { id: s.id, name: s.name, icon: s.icon, url: s.url };
         if (!syncSecret) return { ...head, ok: false, error: 'Chưa cài khóa bí mật SYNC_SECRET cho trang tổng' };
         try {
@@ -165,7 +167,8 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
           return { ...head, ok: true, data: d };
         } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
       }));
-      return json(200, { at: new Date().toISOString(), days, branch: hq ? 'kho' : branch, branches: (await allBranches()).filter(b => b.active), sites: got });
+      if (got !== hit?.got && got.every(s => s.ok)) dbCache.set(key, { t: Date.now(), got });
+      return json(200, { at: new Date(got === hit?.got ? hit.t : Date.now()).toISOString(), days, branch: hq ? 'kho' : branch, branches: (await allBranches()).filter(b => b.active), sites: got });
     }
     if (P === '/api/accounts' && M === 'GET') return json(200, await db.all('select a.*, b.name branch_name from hub_accounts a left join hub_branches b on b.id = a.branch_id order by a.site, a.name'));
     if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(200, { ok: true }); }
