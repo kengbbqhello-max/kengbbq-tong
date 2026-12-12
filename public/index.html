@@ -165,7 +165,7 @@ async function pageBranches() {
 }
 
 // ---------- Sao lưu ngay: tải toàn bộ dữ liệu, trình duyệt mã hóa bằng mật khẩu (PBKDF2 + AES-GCM) rồi lưu file .kbbak. Khôi phục: scripts/khoi-phuc.mjs ----------
-const b64 = u8 => btoa(String.fromCharCode(...u8)); // shortcut: String.fromCharCode(...) hợp với file vài MB; sao lưu rất lớn cần cắt khúc
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); }; // cắt khúc: đổ cả file vào một lần gọi là tràn ngăn xếp
 async function encryptBackup(obj, password) {
   const enc = new TextEncoder(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 200000;
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
