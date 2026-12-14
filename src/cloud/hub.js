@@ -2,6 +2,7 @@
 // Request/Response thay http, Postgres thay SQLite (bảng hub_*), bcrypt băm trong Postgres, Web Crypto cho SSO/TOTP.
 import { signSso, newSecret, totpOk, otpUri, randomHex } from './crypto.js';
 import { SITES } from './sites.js';
+import { edgeCacheJson } from './pg.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
@@ -13,7 +14,7 @@ const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong
 const fails = new Map(); // shortcut: đếm đăng nhập sai trong RAM từng isolate Cloudflare, mất khi bị thu hồi; muốn chặt hơn thì bật Rate limiting của Cloudflare
 
 const dbCache = new Map();
-export async function handle(request, { env, db, assets, sites = SITES }) {
+export async function handle(request, { env, db, assets, sites = SITES, waitUntil }) {
   const url = new URL(request.url), P = url.pathname, M = request.method, syncSecret = env.SYNC_SECRET || '', demo = env.DEMO === '1';
   if (!P.startsWith('/api/')) return assets ? assets(request) : new Response('Không tìm thấy', { status: 404 });
   const json = (status, data, headers = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -32,7 +33,10 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw bad(`${s.name} từ chối: ${d.error || res.status}`, res.status === 403 || res.status === 503 ? 502 : 400);
   }
-  const pushOthers = async () => { for (const s of sites) if (s.sync_url && s.id !== 'nhansu') await push(s.id).catch(() => {}); };
+  const pushOthers = async () => {
+    const targets = sites.filter(s => s.sync_url && s.id !== 'nhansu');
+    await Promise.allSettled(targets.map(s => push(s.id)));
+  };
 
   async function saveAccount(body) {
     const site = str(body.site || 'nhansu', 'trang', 40); syncSite(site); const role = (SITE_ROLES[site] || []).includes(body.role) ? body.role : '';
@@ -50,7 +54,16 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     if (old) await db.run('update hub_accounts set name = ?, branch_id = ?, active = ?, role = ?, link = ? where id = ?', name, branchId, active, role, link, old.id);
     else await db.run('insert into hub_accounts (site, username, name, branch_id, active, role, link) values (?, ?, ?, ?, ?, ?, ?)', site, username, name, branchId, active, role, link);
   }
-  const managers = async () => { const list = await db.all("select id, username, name, active, branch_id from hub_users where kind = 'manager' order by name"); return Promise.all(list.map(async m => ({ ...m, sites: await grantsOf(m.id), branch_name: (await db.get('select name from hub_branches where id = ?', m.branch_id))?.name || '' }))); };
+  const managers = async () => {
+    const [list, grants, brs] = await Promise.all([
+      db.all("select id, username, name, active, branch_id from hub_users where kind = 'manager' order by name"),
+      db.all('select user_id, site from hub_grants'),
+      allBranches(),
+    ]);
+    const gMap = new Map(), brMap = new Map(brs.map(b => [b.id, b.name]));
+    for (const g of grants) (gMap.get(g.user_id) || gMap.set(g.user_id, []).get(g.user_id)).push(g.site);
+    return list.map(m => ({ ...m, sites: gMap.get(m.id) || [], branch_name: brMap.get(m.branch_id) || '' }));
+  };
   async function saveManager(body) {
     const id = Number(body.id) || 0, old = id ? await db.get("select * from hub_users where id = ? and kind = 'manager'", id) : null; if (id && !old) throw bad('Không tìm thấy quản lý', 404);
     const username = old ? old.username : str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), password = String(body.password ?? ''), active = body.active === false ? 0 : 1;
@@ -60,13 +73,26 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     const branchId = Number(body.branch_id) || 0; if (!await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Hãy chọn một chi nhánh đang hoạt động');
     const want = [...new Set(Array.isArray(body.sites) ? body.sites : [])], had = old ? await grantsOf(old.id) : [];
     if (!want.length) throw bad('Hãy chọn ít nhất một trang cho quản lý');
-    for (const x of want) { syncSite(x); if (!password && !await db.get('select 1 from hub_accounts where site = ? and username = ?', x, username)) throw bad('Nhập mật khẩu để cấp thêm trang mới cho quản lý này'); }
-    for (const x of want) await saveAccount({ site: x, username, name, password: password || undefined, branch_id: branchId, active: !!active, role: MGR_ROLE[x] || '' });
-    for (const x of had.filter(h => !want.includes(h))) await saveAccount({ site: x, username, name, branch_id: branchId, active: false, role: MGR_ROLE[x] || '' }); // rút quyền: khóa tài khoản ở trang đó
+    for (const x of want) syncSite(x);
+    if (!password) {
+      const existingAccs = new Set((await db.all('select site from hub_accounts where username = ?', username)).map(r => r.site));
+      if (want.some(x => !existingAccs.has(x))) throw bad('Nhập mật khẩu để cấp thêm trang mới cho quản lý này');
+    }
+    const revoke = had.filter(h => !want.includes(h));
+    const tasks = [
+      ...want.map(x => saveAccount({ site: x, username, name, password: password || undefined, branch_id: branchId, active: !!active, role: MGR_ROLE[x] || '' })),
+      ...revoke.map(x => saveAccount({ site: x, username, name, branch_id: branchId, active: false, role: MGR_ROLE[x] || '' })),
+    ];
+    const settled = await Promise.allSettled(tasks);
+    const failed = settled.find(r => r.status === 'rejected');
+    if (failed) throw failed.reason;
     let uid = id;
     if (old) { await db.run('update hub_users set name = ?, branch_id = ?, active = ? where id = ?', name, branchId, active, id); if (password) await db.run(`update hub_users set pass = ${HASH} where id = ?`, password, id); }
     else uid = await db.insert(`insert into hub_users (username, name, pass, kind, branch_id, active) values (?, ?, ${HASH}, 'manager', ?, ?)`, username, name, password, branchId, active);
-    await db.tx(async t => { await t.run('delete from hub_grants where user_id = ?', uid); for (const x of want) await t.run('insert into hub_grants values (?, ?)', uid, x); });
+    await db.tx(async t => {
+      await t.run('delete from hub_grants where user_id = ?', uid);
+      if (want.length) await t.run('insert into hub_grants (user_id, site) select ?, u.s from unnest(?::text[]) as u(s)', uid, want);
+    });
     if (password || !active) await db.run('delete from hub_sessions where user_id = ?', uid);
     return uid;
   }
@@ -122,8 +148,11 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     if (P === '/api/backup' && M === 'POST') { // xuất toàn bộ dữ liệu (mọi trang cùng database) cho tong gốc; trình duyệt tự mã hóa bằng mật khẩu rồi mới lưu file
       if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc sao lưu được', 403);
       const tables = {}, so_dong = {}, loi = {};
-      for (const { tablename: t } of await db.all("select tablename from pg_tables where schemaname = 'public' and tablename not like '%sessions' order by tablename")) {
-        try { tables[t] = await db.all(`select * from "${t.replaceAll('"', '""')}"`); so_dong[t] = tables[t].length; } catch (e) { loi[t] = String(e.message || e); }
+      const tbls = (await db.all("select tablename from pg_tables where schemaname = 'public' and tablename not like '%sessions' order by tablename")).map(r => r.tablename);
+      for (let i = 0; i < tbls.length; i += 4) {
+        await Promise.all(tbls.slice(i, i + 4).map(async t => {
+          try { tables[t] = await db.all(`select * from "${t.replaceAll('"', '""')}"`); so_dong[t] = tables[t].length; } catch (e) { loi[t] = String(e.message || e); }
+        }));
       }
       return json(200, { xuat_luc: new Date().toISOString(), nguon: 'hub-cloud', ghi_chu: 'Sao lưu đầy đủ mọi bảng (không gồm phiên đăng nhập). Chứa mã băm mật khẩu: giữ kín.', tables, so_dong, ...(Object.keys(loi).length ? { loi } : {}) });
     }
@@ -156,19 +185,42 @@ export async function handle(request, { env, db, assets, sites = SITES }) {
     }
     if (P === '/api/dashboard' && M === 'GET') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 90), bp = url.searchParams.get('branch'), hq = bp === 'kho', branch = hq ? 0 : Number(bp) || 0;
+      const fresh = !!url.searchParams.get('fresh');
       const list = sites.filter(s => s.summary_url && (s.scope === 'hq' ? hq || !branch : !hq));
-      const key = days + '|' + branch + '|' + list.map(s => s.summary_url).join(), hit = url.searchParams.get('fresh') ? null : dbCache.get(key); // nhớ tạm 45 giây, nút Làm mới bỏ qua
-      const got = hit && Date.now() - hit.t < 45e3 ? hit.got : await Promise.all(list.map(async s => {
+      const key = 'hub:db:' + days + '|' + branch + '|' + list.map(s => s.summary_url).join();
+      const fetchSite = async s => {
         const head = { id: s.id, name: s.name, icon: s.icon, url: s.url };
         if (!syncSecret) return { ...head, ok: false, error: 'Chưa cài khóa bí mật SYNC_SECRET cho trang tổng' };
         try {
-          const r = await fetch(s.summary_url.replace(/\/$/, '') + '/internal/summary?days=' + days + '&branch=' + branch, { headers: { 'X-Sync-Secret': syncSecret }, signal: AbortSignal.timeout(8000) });
+          const r = await fetch(s.summary_url.replace(/\/$/, '') + '/internal/summary?days=' + days + '&branch=' + branch + (fresh ? '&fresh=1' : ''), { headers: { 'X-Sync-Secret': syncSecret }, signal: AbortSignal.timeout(8000) });
           const d = await r.json().catch(() => ({})); if (!r.ok) return { ...head, ok: false, error: d.error || 'Lỗi ' + r.status };
           return { ...head, ok: true, data: d };
         } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
-      }));
-      if (got !== hit?.got && got.every(s => s.ok)) dbCache.set(key, { t: Date.now(), got });
-      return json(200, { at: new Date(got === hit?.got ? hit.t : Date.now()).toISOString(), days, branch: hq ? 'kho' : branch, branches: (await allBranches()).filter(b => b.active), sites: got });
+      };
+      const computeFanout = async () => {
+        // 2-wave fan-out: Wave 1 làm nóng cache của kho + kiemkho song song với nhansu + khachhang; Wave 2 gọi taichinh (đọc ngay cache ấm, tránh bão DB).
+        const wave1 = list.filter(s => s.id !== 'taichinh'), wave2 = list.filter(s => s.id === 'taichinh');
+        const map = new Map();
+        const r1 = await Promise.all(wave1.map(fetchSite));
+        for (const r of r1) map.set(r.id, r);
+        if (wave2.length) {
+          const r2 = await Promise.all(wave2.map(fetchSite));
+          for (const r of r2) map.set(r.id, r);
+        }
+        return list.map(s => map.get(s.id));
+      };
+      const l1 = !fresh ? dbCache.get(key) : null;
+      const branchesP = allBranches();
+      let got, ts;
+      if (l1 && Date.now() - l1.t < 45e3) {
+        got = l1.got; ts = l1.t;
+      } else {
+        const res = await edgeCacheJson(request, waitUntil, key, 45, computeFanout, { bypass: fresh, shouldCache: x => x.every(s => s.ok) });
+        got = res.d; ts = res.t;
+        if (got.every(s => s.ok)) dbCache.set(key, { t: ts, got });
+      }
+      const branches = (await branchesP).filter(b => b.active);
+      return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches, sites: got });
     }
     if (P === '/api/accounts' && M === 'GET') return json(200, await db.all('select a.*, b.name branch_name from hub_accounts a left join hub_branches b on b.id = a.branch_id order by a.site, a.name'));
     if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(200, { ok: true }); }
