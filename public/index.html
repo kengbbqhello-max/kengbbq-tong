@@ -75,7 +75,7 @@ const safe = fn => {
 };
 function modal(html) { const d = document.createElement('dialog'); d.className = 'dlg-sm'; d.innerHTML = html; d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.close(); }); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d; }
 
-let me, shellMounted = false;
+let me, shellMounted = false, routeSeq = 0;
 function mountShell() {
   const mgr = me.user.kind === 'manager';
   document.body.className = ''; $('#app').style.display = '';
@@ -84,18 +84,19 @@ function mountShell() {
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
     <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
-  $('#out').onclick = async () => { sessionStorage.removeItem('me:v1'); await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { sessionStorage.removeItem('me:v1'); Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); await api('/api/logout', {}); location.hash = ''; location.reload(); };
   shellMounted = true;
 }
 async function renderRoute() {
   if (!me || !shellMounted) return;
+  const seq = ++routeSeq;
   const mgr = me.user.kind === 'manager';
   const route = mgr ? 'trang' : (location.hash.replace(/^#\/?/, '') || 'trang');
   clearInterval(dbTimer); dbTimer = null;
   $('#hubWrap')?.classList.toggle('wide', route === 'dashboard');
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === route));
   const page = { 'trang': pageSites, 'dashboard': pageDashboard, 'chi-nhanh': pageBranches, 'tai-khoan': pageAccounts, 'quan-ly-cn': pageManagers, 'quan-tri': pageOwners, 'sao-luu': pageBackup }[route] || pageSites;
-  await page().catch(e => { $('#page').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; });
+  await page().catch(e => { if (seq === routeSeq && $('#page')) $('#page').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; });
 }
 async function start() {
   let cached = null;
@@ -112,9 +113,12 @@ async function start() {
     if (mgr && me.sites.length === 1) { try { return void location.replace((await api('/api/sso', { site: me.sites[0].id })).url); } catch (e) { toast(e.message, true); } }
     if (!shellMounted || changed) { mountShell(); await renderRoute(); }
   } catch (e) {
-    sessionStorage.removeItem('me:v1');
-    Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k));
-    return login(e.hint);
+    if (e?.status === 401 || !cached?.user) {
+      sessionStorage.removeItem('me:v1');
+      Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k));
+      return login(e.hint);
+    }
+    toast('Mất kết nối tạm thời, đang giữ phiên hiện tại', true);
   }
 }
 addEventListener('hashchange', renderRoute);
@@ -170,9 +174,19 @@ function sectionHtml(s) {
 async function pageDashboard() {
   clearInterval(dbTimer); dbTimer = null;
   let lastData = null;
+  const bk = 'swr:' + me.user.username + ':branches';
+  const renderBranchOpts = list => {
+    const dbb = $('#dbb'); if (!dbb) return;
+    dbb.innerHTML = `<option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${list.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}`;
+  };
   const paint = (d, stale) => {
     if (!d) return;
     lastData = d;
+    if (Array.isArray(d.branches)) {
+      const act = d.branches.filter(b => b.active !== false);
+      renderBranchOpts(act);
+      if (!stale) { try { localStorage.setItem(bk, JSON.stringify(act)); } catch {} }
+    }
     const all = d.sites; if (!all.some(s => s.id === dbHub)) dbHub = '';
     $('#dbh').innerHTML = '<option value="">Chọn Danh Mục</option>' + all.map(s => `<option value="${esc(s.id)}" ${s.id === dbHub ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
     const shown = dbHub ? all.filter(s => s.id === dbHub) : all;
@@ -190,9 +204,8 @@ async function pageDashboard() {
     try { localStorage.setItem(key, JSON.stringify(d)); } catch {}
     paint(d, false);
   };
-  const bk = 'swr:' + me.user.username + ':branches', freshBrs = api('/api/branches').then(l => (localStorage.setItem(bk, JSON.stringify(l)), l));
-  freshBrs.catch(() => {});
-  const brs = (JSON.parse(localStorage.getItem(bk) || 'null') || await freshBrs).filter(b => b.active);
+  let brs = [];
+  try { brs = (JSON.parse(localStorage.getItem(bk) || '[]') || []).filter(b => b.active !== false); } catch {}
   $('#page').innerHTML = `<h1>Dashboard Tổng</h1><p class="lead">Số liệu đọc trực tiếp từ các trang quản trị, chỉ để xem. Kho Tổng được tách riêng như một chi nhánh: chọn "Kho Tổng" để chỉ xem kho, chọn một chi nhánh thì ẩn Kho Tổng.</p>
     <div class="db-bar"><div class="tabs">${[[1, 'Hôm nay'], [7, '7 ngày'], [30, '30 ngày']].map(([n, l]) => `<button data-d="${n}" class="${dbDays === n ? 'on' : ''}">${l}</button>`).join('')}</div>
       <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>

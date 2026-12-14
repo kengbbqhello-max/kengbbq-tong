@@ -70,19 +70,21 @@ export function readCache(db) {
 
 export async function edgeCacheJson(request, waitUntil, key, ttlSec, compute, { bypass = false, shouldCache = null } = {}) {
   const cache = globalThis.caches?.default;
-  if (!cache || !request || bypass) return { t: Date.now(), d: await compute(), hit: false };
+  if (!cache || !request) return { t: Date.now(), d: await compute(), hit: false };
   const origin = new URL(request.url).origin;
   const cacheReq = new Request(`${origin}/__edge_cache/${encodeURIComponent(key)}`, { method: 'GET' });
-  try {
-    const hit = await cache.match(cacheReq);
-    if (hit) {
-      const parsed = await hit.json();
-      return { t: parsed.t, d: parsed.d, hit: true };
-    }
-  } catch {}
+  if (!bypass) {
+    try {
+      const hit = await cache.match(cacheReq);
+      if (hit) {
+        const parsed = await hit.json();
+        return { t: parsed.t, d: parsed.d, hit: true };
+      }
+    } catch {}
+  }
   const data = await compute();
   const t = Date.now();
-  if (!shouldCache || shouldCache(data)) {
+  if (data !== undefined && data !== null && (!shouldCache || shouldCache(data))) {
     const res = new Response(JSON.stringify({ t, d: data }), {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',

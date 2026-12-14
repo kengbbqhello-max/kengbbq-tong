@@ -181,13 +181,14 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
         try { await push('nhansu'); } catch (e) { await db.run('update hub_branches set name = ?, address = ?, active = ? where id = ?', old.name, old.address, old.active, id); throw e; } await pushOthers(); }
       else { id = await db.insert('insert into hub_branches (name, address, active) values (?, ?, ?)', name, address, active);
         try { await push('nhansu'); } catch (e) { await db.run('delete from hub_branches where id = ?', id); throw e; } await pushOthers(); }
+      dbCache.clear();
       return json(200, { id });
     }
     if (P === '/api/dashboard' && M === 'GET') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 90), bp = url.searchParams.get('branch'), hq = bp === 'kho', branch = hq ? 0 : Number(bp) || 0;
       const fresh = !!url.searchParams.get('fresh');
       const list = sites.filter(s => s.summary_url && (s.scope === 'hq' ? hq || !branch : !hq));
-      const key = 'hub:db:' + days + '|' + branch + '|' + list.map(s => s.summary_url).join();
+      const key = 'hub:db2:' + days + '|' + branch + '|' + list.map(s => s.summary_url).join();
       const fetchSite = async s => {
         const head = { id: s.id, name: s.name, icon: s.icon, url: s.url };
         if (!syncSecret) return { ...head, ok: false, error: 'Chưa cài khóa bí mật SYNC_SECRET cho trang tổng' };
@@ -198,33 +199,36 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
         } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
       };
       const computeFanout = async () => {
-        // 2-wave fan-out: Wave 1 làm nóng cache của kho + kiemkho song song với nhansu + khachhang; Wave 2 gọi taichinh (đọc ngay cache ấm, tránh bão DB).
-        const wave1 = list.filter(s => s.id !== 'taichinh'), wave2 = list.filter(s => s.id === 'taichinh');
+        // Wave 2 tối ưu: mọi site khác taichinh chạy song song; taichinh chỉ chờ kho & kiemkho (không chờ nhansu/khachhang).
         const map = new Map();
-        const r1 = await Promise.all(wave1.map(fetchSite));
-        for (const r of r1) map.set(r.id, r);
-        if (wave2.length) {
-          const r2 = await Promise.all(wave2.map(fetchSite));
-          for (const r of r2) map.set(r.id, r);
+        const promises = new Map();
+        const branchesP = allBranches().then(b => b.filter(x => x.active));
+        for (const s of list) {
+          if (s.id === 'taichinh') continue;
+          promises.set(s.id, fetchSite(s).then(r => { map.set(s.id, r); return r; }));
         }
-        return list.map(s => map.get(s.id));
+        const tcSite = list.find(s => s.id === 'taichinh');
+        if (tcSite) {
+          const prereqs = ['kho', 'kiemkho'].map(id => promises.get(id)).filter(Boolean);
+          promises.set('taichinh', Promise.all(prereqs).then(() => fetchSite(tcSite)).then(r => { map.set('taichinh', r); return r; }));
+        }
+        const [branches] = await Promise.all([branchesP, Promise.all(promises.values())]);
+        return { branches, sites: list.map(s => map.get(s.id)) };
       };
       const l1 = !fresh ? dbCache.get(key) : null;
-      const branchesP = allBranches();
-      let got, ts;
+      let payload, ts;
       if (l1 && Date.now() - l1.t < 45e3) {
-        got = l1.got; ts = l1.t;
+        payload = l1.payload; ts = l1.t;
       } else {
-        const res = await edgeCacheJson(request, waitUntil, key, 45, computeFanout, { bypass: fresh, shouldCache: x => x.every(s => s.ok) });
-        got = res.d; ts = res.t;
-        if (got.every(s => s.ok)) dbCache.set(key, { t: ts, got });
+        const res = await edgeCacheJson(request, waitUntil, key, 45, computeFanout, { bypass: fresh, shouldCache: x => x?.sites?.every(s => s.ok) });
+        payload = res.d; ts = res.t;
+        if (payload?.sites?.every(s => s.ok)) dbCache.set(key, { t: ts, payload });
       }
-      const branches = (await branchesP).filter(b => b.active);
-      return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches, sites: got });
+      return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches: payload.branches, sites: payload.sites });
     }
     if (P === '/api/accounts' && M === 'GET') return json(200, await db.all('select a.*, b.name branch_name from hub_accounts a left join hub_branches b on b.id = a.branch_id order by a.site, a.name'));
     if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(200, { ok: true }); }
-    if (P === '/api/sync' && M === 'POST') { const id = str(body.site || 'nhansu', 'trang', 40); await push(id); if (id === 'nhansu') await pushOthers(); return json(200, { ok: true }); }
+    if (P === '/api/sync' && M === 'POST') { const id = str(body.site || 'nhansu', 'trang', 40); await push(id); if (id === 'nhansu') await pushOthers(); dbCache.clear(); return json(200, { ok: true }); }
     return json(404, { error: 'Không tìm thấy' });
   } catch (e) {
     if (e instanceof HttpError) return json(e.status, { error: e.message });

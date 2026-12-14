@@ -122,3 +122,71 @@ test('sao lưu: xuất mọi bảng public (trừ phiên) cho tong gốc', async
   assert.ok(d.tables.hub_users.length >= 1 && d.tables.hub_branches && !('hub_sessions' in d.tables), Object.keys(d.tables).join());
   assert.equal((await call('POST', '/api/backup', {}, '')).status, 401);
 });
+
+test('P1-6 & Wave 2: ?fresh=1 vẫn cập nhật Edge Cache; taichinh không chờ nhansu; POST /api/branches xóa dbCache', async () => {
+  const store = new Map();
+  const prevCaches = globalThis.caches;
+  const prevFetch = globalThis.fetch;
+  globalThis.caches = {
+    default: {
+      async match(req) { const v = store.get(req.url); return v ? v.clone() : undefined; },
+      async put(req, res) { store.set(req.url, res.clone()); },
+    },
+  };
+  try {
+    const waveSites = [
+      { id: 'kho', name: 'Kho Tổng', desc: 'k', icon: 'store', url: 'https://kho.test', summary_url: 'https://kho.test', scope: 'hq' },
+      { id: 'kiemkho', name: 'Kiểm Kho', desc: 'kk', icon: 'box', url: 'https://kk.test', summary_url: 'https://kk.test' },
+      { id: 'nhansu', name: 'Nhân Sự', desc: 'ns', icon: 'users', url: 'https://ns.test', summary_url: 'https://ns.test', sync_url: 'https://ns.test' },
+      { id: 'taichinh', name: 'Tài Chính', desc: 'tc', icon: 'cash', url: 'https://tc.test', summary_url: 'https://tc.test' },
+    ];
+    let ver = 0, tcStart = 0, nsDone = 0;
+    const t0 = Date.now();
+    globalThis.fetch = async (u, init) => {
+      const s = String(u);
+      if (s.includes('/internal/sync')) return Response.json({ ok: true });
+      if (s.startsWith('https://ns.test/internal/summary')) {
+        await new Promise(r => setTimeout(r, 220));
+        nsDone = Date.now() - t0;
+        return Response.json({ kpis: [], charts: [], tables: [], alerts: [], v: ver });
+      }
+      if (s.startsWith('https://tc.test/internal/summary')) {
+        tcStart = Date.now() - t0;
+        return Response.json({ kpis: [], charts: [], tables: [], alerts: [], v: ver });
+      }
+      return Response.json({ kpis: [], charts: [], tables: [], alerts: [], v: ver });
+    };
+    const pending = [];
+    const waitUntil = p => pending.push(Promise.resolve(p));
+    const req = path => handle(new Request('https://hub.test' + path, { method: 'GET', headers: { cookie } }), { env, db, sites: waveSites, waitUntil });
+
+    ver = 1;
+    const r1 = await (await req('/api/dashboard?days=14')).json();
+    await Promise.all(pending.splice(0));
+    assert.equal(r1.sites.find(s => s.id === 'taichinh').data.v, 1);
+    assert.ok(tcStart < nsDone, `taichinh (${tcStart}ms) phải chạy trước khi nhansu xong (${nsDone}ms)`);
+
+    // P1-6: ?fresh=1 phải tính mới VÀ ghi đè Edge Cache
+    ver = 2;
+    const r2 = await (await req('/api/dashboard?days=14&fresh=1')).json();
+    await Promise.all(pending.splice(0));
+    assert.equal(r2.sites.find(s => s.id === 'kho').data.v, 2);
+    const cachedEntry = [...store.values()][0];
+    assert.ok(cachedEntry, 'phải có entry trong Edge Cache sau ?fresh=1');
+    const parsed = await cachedEntry.clone().json();
+    assert.equal(parsed.d.sites.find(s => s.id === 'kho').data.v, 2);
+
+    // POST /api/branches phải xóa L1 dbCache -> dashboard thấy chi nhánh mới
+    const brRes = await handle(new Request('https://hub.test/api/branches', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'Kẻng BBQ Quận 2', address: 'Thảo Điền' }),
+    }), { env, db, sites: waveSites, waitUntil });
+    assert.equal(brRes.status, 200);
+    store.clear(); // giả lập POP mới / hết TTL Edge Cache, chỉ còn kiểm tra L1 dbCache đã bị xóa
+    const r3 = await (await req('/api/dashboard?days=14')).json();
+    assert.ok(r3.branches.some(b => b.name === 'Kẻng BBQ Quận 2'), 'dbCache phải được xóa sau POST /api/branches');
+  } finally {
+    globalThis.caches = prevCaches;
+    globalThis.fetch = prevFetch;
+  }
+});

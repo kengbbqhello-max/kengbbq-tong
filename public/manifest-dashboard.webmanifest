@@ -1,8 +1,8 @@
 {
   "name": "Dashboard Tổng · Kẻng BBQ",
   "short_name": "Dashboard",
-  "id": "/dashboard.html",
-  "start_url": "/dashboard.html#/dashboard",
+  "id": "/dashboard",
+  "start_url": "/dashboard#/dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#000000",
