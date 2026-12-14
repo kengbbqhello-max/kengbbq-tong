@@ -1,6 +1,6 @@
 // Dựng dist cho Cloudflare Pages: node build.mjs (project kengbbq-tong).
 // Tạo dashboard.html trước, sau đó hash các asset .js/.css (/assets/<name>.<hash>.<ext>) để cache immutable 1 năm.
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { extname, basename, join } from 'node:path';
 import { dashboardHtml } from './pwa.js';
@@ -16,49 +16,64 @@ const rootFiles = readdirSync('dist', { withFileTypes: true }).filter(d => d.isF
 const assetFiles = rootFiles.filter(f => /\.(js|css)$/.test(f));
 
 const contents = new Map(assetFiles.map(f => [f, readFileSync(join('dist', f), 'utf8')]));
-const urlMap = new Map();
-for (const f of assetFiles) {
-  const ext = extname(f), base = basename(f, ext);
-  urlMap.set('/' + f, `/assets/${base}.${hash8(contents.get(f))}${ext}`);
-}
-const rewriteRefs = text => {
+const applyMap = (text, map) => {
   let out = text;
-  for (const [oldUrl, newUrl] of urlMap) {
+  for (const [oldUrl, newUrl] of map) {
     out = out.replace(new RegExp(`(['"\\(])${escRe(oldUrl)}(['"\\)])`, 'g'), `$1${newUrl}$2`);
   }
   return out;
 };
-const finalMap = new Map();
-const finalContents = new Map();
-for (const f of assetFiles) {
-  const rewritten = rewriteRefs(contents.get(f));
-  const ext = extname(f), base = basename(f, ext);
-  const newUrl = `/assets/${base}.${hash8(rewritten)}${ext}`;
-  finalMap.set('/' + f, newUrl);
-  finalContents.set(f, rewritten);
-}
-const rewriteFinal = text => {
-  let out = text;
-  for (const [oldUrl, newUrl] of finalMap) {
-    out = out.replace(new RegExp(`(['"\\(])${escRe(oldUrl)}(['"\\)])`, 'g'), `$1${newUrl}$2`);
+let finalMap = new Map(assetFiles.map(f => ['/' + f, '/' + f]));
+let finalContents = new Map(contents);
+let converged = false;
+for (let pass = 0; pass < 8; pass++) {
+  const nextContents = new Map();
+  const nextMap = new Map();
+  for (const f of assetFiles) {
+    const out = applyMap(contents.get(f), finalMap);
+    const ext = extname(f), base = basename(f, ext);
+    nextContents.set(f, out);
+    nextMap.set('/' + f, `/assets/${base}.${hash8(out)}${ext}`);
   }
-  return out;
-};
+  const same = [...nextMap].every(([k, v]) => finalMap.get(k) === v);
+  finalMap = nextMap;
+  finalContents = nextContents;
+  if (same) { converged = true; break; }
+}
+if (!converged) throw new Error('Không hội tụ hash asset sau 8 lượt (có import vòng tròn?)');
+
+const writtenAssets = new Set();
 for (const f of assetFiles) {
-  const finalBody = rewriteFinal(finalContents.get(f));
   const newUrl = finalMap.get('/' + f);
-  writeFileSync(join('dist', newUrl.slice(1)), finalBody);
+  writeFileSync(join('dist', newUrl.slice(1)), finalContents.get(f));
+  writtenAssets.add(newUrl);
   unlinkSync(join('dist', f));
 }
-for (const f of rootFiles.filter(f => f.endsWith('.html'))) {
-  const htmlPath = join('dist', f);
-  const updated = rewriteFinal(readFileSync(htmlPath, 'utf8'));
-  writeFileSync(htmlPath, updated);
+
+const verifyText = (label, text) => {
   for (const oldUrl of finalMap.keys()) {
-    if (new RegExp(`["']${escRe(oldUrl)}["']`).test(updated)) {
-      throw new Error(`Chưa đổi hết đường dẫn ${oldUrl} trong ${f}`);
+    if (new RegExp(`(['"\\(])${escRe(oldUrl)}(['"\\)])`).test(text)) {
+      throw new Error(`Chưa đổi hết đường dẫn ${oldUrl} trong ${label}`);
     }
   }
+  for (const m of text.matchAll(/\/assets\/[A-Za-z0-9_.-]+/g)) {
+    if (!writtenAssets.has(m[0]) || !existsSync(join('dist', m[0].slice(1)))) {
+      throw new Error(`Thiếu file đích ${m[0]} trong ${label}`);
+    }
+  }
+  for (const m of text.matchAll(/\/(?:vendor|fonts|img)\/[A-Za-z0-9_./-]+\.(?:js|css|wasm|woff2?|png|webp|svg|jpg|jpeg|ico)/g)) {
+    if (!existsSync(join('dist', m[0].slice(1)))) {
+      throw new Error(`Thiếu tài nguyên tĩnh ${m[0]} trong ${label}`);
+    }
+  }
+};
+
+for (const f of assetFiles) verifyText(finalMap.get('/' + f), finalContents.get(f));
+for (const f of rootFiles.filter(f => f.endsWith('.html'))) {
+  const htmlPath = join('dist', f);
+  const updated = applyMap(readFileSync(htmlPath, 'utf8'), finalMap);
+  writeFileSync(htmlPath, updated);
+  verifyText(f, updated);
 }
 
 writeFileSync('dist/_routes.json', JSON.stringify({ version: 1, include: ['/api/*'], exclude: [] }, null, 1));
