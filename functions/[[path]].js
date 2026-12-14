@@ -17,5 +17,13 @@ export async function onRequest({ request, env, waitUntil }) {
     h.set('Server-Timing', `db;dur=${stats.ms.toFixed(1)};desc="${stats.q}q", tot;dur=${tot.toFixed(1)}`);
     if (tot > 800 || res.status >= 500) console.log(JSON.stringify({ app: 'tong', m: request.method, p: new URL(request.url).pathname, s: res.status, tot: Math.round(tot), dbMs: Math.round(stats.ms), dbQ: stats.q }));
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  } finally { waitUntil(Promise.allSettled(bg).then(() => close())); }
+  } finally {
+    waitUntil((async () => {
+      while (bg.length) {
+        const batch = bg.splice(0);
+        await Promise.allSettled(batch);
+      }
+      await close();
+    })());
+  }
 }

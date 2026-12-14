@@ -31,11 +31,12 @@
   .db-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0 14px; position: sticky; top: 0; z-index: 5; padding: 10px 0; background: var(--bg); }
   .db-bar select, .db-bar .tabs { width: auto; } .db-bar .upd { margin-left: auto; color: var(--muted); font-size: .85rem; }
   .db-alerts { border-left: 5px solid var(--flame-700); } .db-alerts li { margin: 4px 0; } .db-alerts .bad { color: #b42318; font-weight: 700; }
-  .db-sec { margin-bottom: 26px; } .db-sec > h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; } .db-sec > h2 .sp { margin-left: auto; display: flex; gap: 6px; }
+  .db-sec { margin-bottom: 26px; } .db-sec > h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; } .db-sec > h2 .sp { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .kpi { padding: 14px 16px; border-radius: 18px; background: linear-gradient(180deg, #fff, var(--fill)); border: 1px solid var(--line); } .kpi small { display: block; color: var(--muted); font-weight: 600; font-size: .78rem; } .kpi b { font-size: 1.4rem; color: var(--brown-900, #3a2a1d); }
-  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; } .charts .card, .tbls .card { margin: 0; } .charts h3, .tbls h3 { margin: 0 0 8px; font-size: .95rem; }
-  .tbls { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; } .tbls .table-wrap { max-height: 300px; overflow: auto; } .tbls .wide { grid-column: 1 / -1; } .tbls .wide .table-wrap { max-height: none; } .tbls .wide table { width: 100%; } .more { margin-top: 8px; }
+  .kpi { min-width: 0; padding: 14px 16px; border-radius: 18px; background: linear-gradient(180deg, #fff, var(--fill)); border: 1px solid var(--line); } .kpi small { display: block; color: var(--muted); font-weight: 600; font-size: .78rem; } .kpi b { display: block; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: clamp(1.05rem, 4.2vw, 1.4rem); color: var(--brown-900, #3a2a1d); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; margin-bottom: 14px; } .charts > *, .tbls > * { min-width: 0; } .charts .card, .tbls .card { margin: 0; } .charts h3, .tbls h3 { margin: 0 0 8px; font-size: .95rem; } .tbls h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .tbls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 14px; } .tbls .table-wrap { max-height: 300px; overflow: auto; } .tbls .wide { grid-column: 1 / -1; } .tbls .wide .table-wrap { max-height: none; } .tbls .wide table { width: 100%; } .more { margin-top: 8px; }
+  @media (max-width: 900px) { .db-bar { position: static; gap: 8px; padding: 6px 0; } .db-bar select { flex: 1 1 140px; min-width: 0; } .db-bar .upd { flex-basis: 100%; margin-left: 0; font-size: .78rem; } .db-sec > h2 .sp .btn.sm { min-height: 40px; white-space: nowrap; } }
   svg.ch { width: 100%; height: auto; display: block; } svg.ch text { font-size: 10px; fill: var(--muted); } .lg { display: flex; gap: 12px; font-size: .78rem; color: var(--muted); margin-top: 4px; } .lg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; }
   @media print { .hub-top, .hub-nav, .db-bar, .sp { display: none !important; } .hub { max-width: none; padding: 0; } }
 </style>
@@ -85,6 +86,7 @@ function mountShell() {
     <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
   $('#out').onclick = async () => { sessionStorage.removeItem('me:v1'); Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  for (const s of me.sites || []) { try { const o = new URL(s.url).origin; if (!document.head.querySelector(`link[rel="preconnect"][href="${o}"]`)) { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = o; document.head.append(l); } } catch {} }
   shellMounted = true;
 }
 async function renderRoute() {
@@ -147,7 +149,7 @@ async function pageSites() {
 
 // ---------- Dashboard Tổng: đọc /api/dashboard (hub gọi /internal/summary của từng trang con), tự làm mới mỗi 60 giây ----------
 let dbTimer, dbSeq = 0, dbDays = 7, dbBranch = 0, dbHub = "";
-const fmtV = (v, f) => v === null || v === undefined || v === '' ? '—' : f === 'vnd' ? Number(v).toLocaleString('vi-VN') + ' đ' : f === '%' ? v + '%' : f === 'h' ? Number(v).toLocaleString('vi-VN') + ' giờ' : typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v);
+const fmtV = (v, f) => v === null || v === undefined || v === '' ? '—' : f === 'vnd' ? Number(v).toLocaleString('vi-VN') + '\u00a0đ' : f === '%' ? v + '%' : f === 'h' ? Number(v).toLocaleString('vi-VN') + '\u00a0giờ' : typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v);
 const cell = c => c && typeof c === 'object' ? fmtV(c.v, c.fmt) : c === null || c === '' ? '—' : esc(c);
 const COLORS = ['#8b5e3c', '#e08a3c', '#5b8a72'];
 function chartSvg(c) {
@@ -163,12 +165,12 @@ function chartSvg(c) {
 }
 const csvOf = (cols, rows) => '﻿' + [cols, ...rows.map(r => r.map(c => c && typeof c === 'object' ? c.v : c))].map(r => r.map(x => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
 function sectionHtml(s) {
-  const head = `<h2>${gi(s.icon || 'store')} ${esc(s.name)}${s.url ? `<span class="sp"><a class="sm" href="${esc(s.url)}" data-sso="${esc(s.id)}" style="text-decoration:none"><button class="sm">Mở trang</button></a></span>` : ''}</h2>`;
+  const head = `<h2>${gi(s.icon || 'store')} ${esc(s.name)}${s.url ? `<span class="sp"><a class="btn sm" href="${esc(s.url)}" data-sso="${esc(s.id)}">Mở trang</a></span>` : ''}</h2>`;
   if (!s.ok) return `<section class="db-sec">${head}<div class="card empty">${ic('alert')} ${esc(s.error)}</div></section>`;
   const d = s.data;
   return `<section class="db-sec" id="sec-${s.id}">${head}<div class="kpis">${d.kpis.map(k => `<div class="kpi"><small>${esc(k.label)}</small><b>${fmtV(k.value, k.fmt)}</b></div>`).join('')}</div>
     <div class="charts">${d.charts.map(c => `<div class="card"><h3>${esc(c.title)}</h3>${chartSvg(c)}</div>`).join('')}</div>
-    <div class="tbls">${d.tables.map((t, i) => `<div class="card ${t.wide ? 'wide' : ''}"><h3>${esc(t.title)} <button class="sm" data-csv="${s.id}:${i}" style="float:right">Xuất Excel (CSV)</button></h3><div class="table-wrap"><table><thead><tr>${t.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <div class="tbls">${d.tables.map((t, i) => `<div class="card ${t.wide ? 'wide' : ''}"><h3><span>${esc(t.title)}</span><button class="sm" data-csv="${s.id}:${i}">Xuất Excel (CSV)</button></h3><div class="table-wrap"><table><thead><tr>${t.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
       <tbody>${t.rows.map((r, n) => `<tr ${t.limit && n >= t.limit ? 'class="extra" hidden' : ''}>${r.map(c => `<td>${cell(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.cols.length}" class="empty">Không có dữ liệu</td></tr>`}</tbody></table></div>${t.limit && t.rows.length > t.limit ? `<button class="sm more" data-more>Xem thêm (${t.rows.length - t.limit} dòng)</button>` : ''}</div>`).join('')}</div></section>`;
 }
 async function pageDashboard() {
@@ -208,7 +210,7 @@ async function pageDashboard() {
   try { brs = (JSON.parse(localStorage.getItem(bk) || '[]') || []).filter(b => b.active !== false); } catch {}
   $('#page').innerHTML = `<h1>Dashboard Tổng</h1><p class="lead">Số liệu đọc trực tiếp từ các trang quản trị, chỉ để xem. Kho Tổng được tách riêng như một chi nhánh: chọn "Kho Tổng" để chỉ xem kho, chọn một chi nhánh thì ẩn Kho Tổng.</p>
     <div class="db-bar"><div class="tabs">${[[1, 'Hôm nay'], [7, '7 ngày'], [30, '30 ngày']].map(([n, l]) => `<button data-d="${n}" class="${dbDays === n ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+      <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb" aria-label="Chọn chi nhánh"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
       <button class="sm" id="dbr">${ic('undo')} Làm mới</button><button class="sm" id="dbp">In / lưu PDF</button><span class="upd" id="upd">Đang tải…</span></div><div id="db"><div class="card empty">Đang tải số liệu…</div></div>`;
   $$('[data-d]').forEach(b => b.onclick = () => { dbDays = Number(b.dataset.d); $$('[data-d]').forEach(x => x.classList.toggle('on', Number(x.dataset.d) === dbDays)); draw(true); });
   $('#dbh').onchange = e => { dbHub = e.target.value; paint(lastData, false); };

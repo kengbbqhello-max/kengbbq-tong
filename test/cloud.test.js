@@ -190,3 +190,59 @@ test('P1-6 & Wave 2: ?fresh=1 vẫn cập nhật Edge Cache; taichinh không ch�
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Đợt 2B: fan-out 1 đợt song song (taichinh không chờ kho), Edge Cache SWR nền 300s/30s + inflightSwr chống đúp', async () => {
+  const { edgeCacheJson } = await import('../src/cloud/pg.js');
+  const store = new Map();
+  const prevCaches = globalThis.caches;
+  const prevFetch = globalThis.fetch;
+  globalThis.caches = {
+    default: {
+      async match(req) { const v = store.get(req.url); return v ? v.clone() : undefined; },
+      async put(req, res) { store.set(req.url, res.clone()); },
+    },
+  };
+  try {
+    // 1. 1-wave fan-out: taichinh bắt đầu ngay cả khi kho mất 150ms
+    const waveSites = [
+      { id: 'kho', name: 'Kho Tổng', desc: 'k', icon: 'store', url: 'https://kho2.test', summary_url: 'https://kho2.test', scope: 'hq' },
+      { id: 'taichinh', name: 'Tài Chính', desc: 'tc', icon: 'cash', url: 'https://tc2.test', summary_url: 'https://tc2.test' },
+    ];
+    let tcStart = 0, khoDone = 0;
+    const t0 = Date.now();
+    globalThis.fetch = async u => {
+      if (String(u).startsWith('https://kho2.test')) {
+        await new Promise(r => setTimeout(r, 150));
+        khoDone = Date.now() - t0;
+      }
+      if (String(u).startsWith('https://tc2.test')) tcStart = Date.now() - t0;
+      return Response.json({ kpis: [], charts: [], tables: [], alerts: [] });
+    };
+    const bg = [];
+    const r = await handle(new Request('https://hub.test/api/dashboard?days=21', { headers: { cookie } }), { env, db, sites: waveSites, waitUntil: p => bg.push(Promise.resolve(p)) });
+    assert.equal(r.status, 200);
+    await Promise.allSettled(bg.splice(0));
+    assert.ok(tcStart < khoDone, `taichinh (${tcStart}ms) phải chạy song song không chờ kho (${khoDone}ms)`);
+
+    // 2. SWR nền + inflightSwr + onRevalidate
+    const req = new Request('https://hub.test/api/dashboard?days=21');
+    store.set('https://hub.test/__edge_cache/hub_swr_test', new Response(JSON.stringify({ t: Date.now() - 40_000, d: { v: 1 } }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+    }));
+    let calls = 0, reval = null;
+    const compute = async () => { calls++; await new Promise(r => setTimeout(r, 15)); return { v: 2 }; };
+    const [a, b] = await Promise.all([
+      edgeCacheJson(req, p => bg.push(p), 'hub_swr_test', 300, compute, { swrSec: 30, onRevalidate: d => { reval = d; } }),
+      edgeCacheJson(req, p => bg.push(p), 'hub_swr_test', 300, compute, { swrSec: 30, onRevalidate: d => { reval = d; } }),
+    ]);
+    assert.equal(a.d.v, 1); assert.equal(b.d.v, 1); assert.equal(a.hit, true);
+    while (bg.length) await Promise.allSettled(bg.splice(0));
+    assert.equal(calls, 1, 'inflightSwr phải chống chạy trùng');
+    assert.deepEqual(reval, { v: 2 });
+    const c = await edgeCacheJson(req, p => bg.push(p), 'hub_swr_test', 300, async () => ({ v: 9 }), { swrSec: 30 });
+    assert.equal(c.d.v, 2);
+  } finally {
+    globalThis.caches = prevCaches;
+    globalThis.fetch = prevFetch;
+  }
+});

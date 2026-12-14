@@ -119,9 +119,10 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       return json(200, { ok: true }, { 'Set-Cookie': `sid_hub=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure}` });
     }
     if (P === '/api/logout' && M === 'POST') { if (cookie) await db.run('delete from hub_sessions where token = ?', cookie); return json(200, { ok: true }, { 'Set-Cookie': `sid_hub=; HttpOnly; Path=/; Max-Age=0${secure}` }); }
-    const user = cookie && await db.get("select u.id, u.username, u.name, u.kind, u.branch_id, (u.totp <> '') as otp from hub_sessions s join hub_users u on u.id = s.user_id where s.token = ? and u.active = 1", cookie);
-    if (!user) return json(401, { error: 'Vui lòng đăng nhập', hint: demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '' });
-    const mgr = user.kind === 'manager', granted = mgr ? await grantsOf(user.id) : null;
+    const userRow = cookie && await db.get("select u.id, u.username, u.name, u.kind, u.branch_id, (u.totp <> '') as otp, coalesce((select array_agg(g.site) from hub_grants g where g.user_id = u.id), '{}'::text[]) as granted from hub_sessions s join hub_users u on u.id = s.user_id where s.token = ? and u.active = 1", cookie);
+    if (!userRow) return json(401, { error: 'Vui lòng đăng nhập', hint: demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '' });
+    const { granted: rawGranted, ...user } = userRow;
+    const mgr = user.kind === 'manager', granted = mgr ? (Array.isArray(rawGranted) ? rawGranted : []) : null;
     if (mgr && !['/api/me', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
     if (P === '/api/me' && M === 'GET') return json(200, { user, sites: sites.filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url })) });
     if (P === '/api/sso' && M === 'POST') {
@@ -199,30 +200,27 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
         } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
       };
       const computeFanout = async () => {
-        // Wave 2 tối ưu: mọi site khác taichinh chạy song song; taichinh chỉ chờ kho & kiemkho (không chờ nhansu/khachhang).
-        const map = new Map();
-        const promises = new Map();
-        const branchesP = allBranches().then(b => b.filter(x => x.active));
-        for (const s of list) {
-          if (s.id === 'taichinh') continue;
-          promises.set(s.id, fetchSite(s).then(r => { map.set(s.id, r); return r; }));
-        }
-        const tcSite = list.find(s => s.id === 'taichinh');
-        if (tcSite) {
-          const prereqs = ['kho', 'kiemkho'].map(id => promises.get(id)).filter(Boolean);
-          promises.set('taichinh', Promise.all(prereqs).then(() => fetchSite(tcSite)).then(r => { map.set('taichinh', r); return r; }));
-        }
-        const [branches] = await Promise.all([branchesP, Promise.all(promises.values())]);
-        return { branches, sites: list.map(s => map.get(s.id)) };
+        // Đợt 2B: taichinh đọc thẳng Shared Postgres nên tất cả 5 app con fan-out song song trong 1 đợt duy nhất.
+        const [branches, resSites] = await Promise.all([
+          allBranches().then(b => b.filter(x => x.active)),
+          Promise.all(list.map(fetchSite)),
+        ]);
+        return { branches, sites: resSites };
       };
       const l1 = !fresh ? dbCache.get(key) : null;
       let payload, ts;
-      if (l1 && Date.now() - l1.t < 45e3) {
+      if (l1 && Date.now() - l1.t < 30e3) {
         payload = l1.payload; ts = l1.t;
       } else {
-        const res = await edgeCacheJson(request, waitUntil, key, 45, computeFanout, { bypass: fresh, shouldCache: x => x?.sites?.every(s => s.ok) });
+        const okAll = x => x?.sites?.every(s => s.ok);
+        const res = await edgeCacheJson(request, waitUntil, key, 300, computeFanout, {
+          bypass: fresh,
+          swrSec: 30,
+          shouldCache: okAll,
+          onRevalidate: (freshData, t) => { if (okAll(freshData)) dbCache.set(key, { t, payload: freshData }); },
+        });
         payload = res.d; ts = res.t;
-        if (payload?.sites?.every(s => s.ok)) dbCache.set(key, { t: ts, payload });
+        if (okAll(payload)) dbCache.set(key, { t: ts, payload });
       }
       return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches: payload.branches, sites: payload.sites });
     }

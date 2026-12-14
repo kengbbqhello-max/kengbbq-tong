@@ -68,23 +68,15 @@ export function readCache(db) {
   return { all: memo('all'), get: memo('get'), run: write('run'), insert: write('insert'), tx: write('tx') };
 }
 
-export async function edgeCacheJson(request, waitUntil, key, ttlSec, compute, { bypass = false, shouldCache = null } = {}) {
+const inflightSwr = new Set();
+export async function edgeCacheJson(request, waitUntil, key, ttlSec, compute, { bypass = false, shouldCache = null, swrSec = 0, swrMs = 0, onRevalidate = null } = {}) {
   const cache = globalThis.caches?.default;
   if (!cache || !request) return { t: Date.now(), d: await compute(), hit: false };
   const origin = new URL(request.url).origin;
   const cacheReq = new Request(`${origin}/__edge_cache/${encodeURIComponent(key)}`, { method: 'GET' });
-  if (!bypass) {
-    try {
-      const hit = await cache.match(cacheReq);
-      if (hit) {
-        const parsed = await hit.json();
-        return { t: parsed.t, d: parsed.d, hit: true };
-      }
-    } catch {}
-  }
-  const data = await compute();
-  const t = Date.now();
-  if (data !== undefined && data !== null && (!shouldCache || shouldCache(data))) {
+  const swr = swrMs > 0 ? swrMs : (swrSec > 0 ? swrSec * 1000 : 0);
+  const put = (data, t, track = true) => {
+    if (data === undefined || data === null || (shouldCache && !shouldCache(data))) return Promise.resolve();
     const res = new Response(JSON.stringify({ t, d: data }), {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
@@ -92,8 +84,31 @@ export async function edgeCacheJson(request, waitUntil, key, ttlSec, compute, { 
       },
     });
     const p = cache.put(cacheReq, res).catch(() => {});
-    if (waitUntil) waitUntil(p);
+    if (track && waitUntil) waitUntil(p);
+    return p;
+  };
+  if (!bypass) {
+    try {
+      const hit = await cache.match(cacheReq);
+      if (hit) {
+        const parsed = await hit.json();
+        if (swr > 0 && typeof parsed?.t === 'number' && Date.now() - parsed.t > swr && waitUntil && !inflightSwr.has(key)) {
+          inflightSwr.add(key);
+          waitUntil(
+            Promise.resolve().then(() => compute()).then(fresh => {
+              const t = Date.now();
+              if (onRevalidate) onRevalidate(fresh, t);
+              return put(fresh, t, false);
+            }).catch(() => {}).finally(() => inflightSwr.delete(key))
+          );
+        }
+        return { t: parsed.t, d: parsed.d, hit: true };
+      }
+    } catch {}
   }
+  const data = await compute();
+  const t = Date.now();
+  put(data, t, true);
   return { t, d: data, hit: false };
 }
 
