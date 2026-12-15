@@ -246,3 +246,22 @@ test('Đợt 2B: fan-out 1 đợt song song (taichinh không chờ kho), Edge Ca
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Hub cho phép tạo tài khoản Kế Toán (taichinh) không cần chi nhánh và tự đặt branch_id = null', async () => {
+  const tcSites = [...sites, { id: 'taichinh', name: 'TÀI CHÍNH', desc: 't', icon: 'cash', url: 'https://tc.test', sync_url: 'https://tc.test' }];
+  const postAcc = body => handle(new Request('https://hub.test/api/accounts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+  }), { env, db, sites: tcSites });
+  const r1 = await postAcc({ site: 'taichinh', username: 'kt_new1', name: 'Kế Toán 1', password: 'demo1234', branch_id: null, role: 'ketoan' });
+  assert.equal(r1.status, 200);
+  assert.equal(calls.at(-1).body.account.branch_id, null);
+  assert.equal(calls.at(-1).body.account.role, 'ketoan');
+
+  // Kể cả khi client gửi kèm branch_id=1 thì vẫn tự chuẩn hóa về null cho ketoan
+  const r2 = await postAcc({ site: 'taichinh', username: 'kt_new2', name: 'Kế Toán 2', password: 'demo1234', branch_id: 1, role: 'ketoan' });
+  assert.equal(r2.status, 200);
+  assert.equal(calls.at(-1).body.account.branch_id, null);
+  const saved = await db.get("select branch_id, role from hub_accounts where site = 'taichinh' and username = 'kt_new2'");
+  assert.equal(saved.branch_id, null);
+  assert.equal(saved.role, 'ketoan');
+});

@@ -41,10 +41,10 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
   async function saveAccount(body) {
     const site = str(body.site || 'nhansu', 'trang', 40); syncSite(site); const role = (SITE_ROLES[site] || []).includes(body.role) ? body.role : '';
     if (['kiemkho', 'taichinh'].includes(site) && !role) throw bad('Hãy chọn vai trò');
-    if (['kiemkho', 'taichinh'].includes(site) && role !== 'quanly' && !body.branch_id) throw bad('Leader và nhân viên phải thuộc một chi nhánh');
+    if (['kiemkho', 'taichinh'].includes(site) && !['quanly', 'ketoan'].includes(role) && !body.branch_id) throw bad('Leader và nhân viên phải thuộc một chi nhánh');
     const username = str(body.username, 'tên đăng nhập', 30).toLowerCase(), name = str(body.name, 'họ tên', 80), active = body.active === false ? 0 : 1, password = String(body.password ?? '');
     if (!USERNAME.test(username)) throw bad('Tên đăng nhập 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, . _ -');
-    const branchId = body.branch_id ? Number(body.branch_id) : null; if (branchId && !await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
+    const branchId = (site === 'taichinh' && role === 'ketoan') ? null : (body.branch_id ? Number(body.branch_id) : null); if (branchId && !await db.get('select 1 from hub_branches where id = ? and active = 1', branchId)) throw bad('Chi nhánh không tồn tại hoặc đã tắt');
     const old = await db.get('select * from hub_accounts where site = ? and username = ?', site, username);
     if (site === 'nhansu' && role === 'leader' && !body.branch_id) throw bad('Leader phải thuộc một chi nhánh');
     const link = site === 'nhansu' && role === 'leader' ? (body.link_username === undefined ? old?.link || '' : str(body.link_username, 'tên đăng nhập nhân viên', 30, false).toLowerCase()) : '';
