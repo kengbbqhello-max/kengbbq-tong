@@ -265,3 +265,16 @@ test('Hub cho phép tạo tài khoản Kế Toán (taichinh) không cần chi nh
   assert.equal(saved.branch_id, null);
   assert.equal(saved.role, 'ketoan');
 });
+
+test('mục tiêu Dashboard: SQL 03, lưu riêng từng chi nhánh, trống = mặc định, giá trị sai bị từ chối; chưa có bảng thì Dashboard vẫn chạy', async () => {
+  await pg.query("insert into hub_branches (name) values ('Q1')"); const bid = (await pg.query("select id from hub_branches where name = 'Q1'")).rows[0].id;
+  await pg.query("insert into hub_sessions (token, user_id) select 'tok-targets', id from hub_users where username = 'tong'"); const ck = 'sid_hub=tok-targets';
+  assert.equal((await call('GET', '/api/dashboard?days=7', null, ck)).status, 200); // chưa chạy SQL 03: vẫn chạy với mức mặc định
+  await pg.exec(readFileSync(new URL('../supabase/03-dash-targets.sql', import.meta.url), 'utf8'));
+  assert.equal((await call('POST', '/api/targets', { branch_id: bid, values: { food_max: 30, rev_day: 5000000 } }, ck)).status, 200);
+  let t = (await call('GET', '/api/targets', null, ck)).data; assert.deepEqual(t.branches.find(b => b.id === bid).values, { food_max: 30, rev_day: 5000000 }); assert.equal(t.defaults.labor_max, 25);
+  await call('POST', '/api/targets', { branch_id: bid, values: { food_max: null } }, ck);
+  t = (await call('GET', '/api/targets', null, ck)).data; assert.deepEqual(t.branches.find(b => b.id === bid).values, { rev_day: 5000000 });
+  assert.equal((await call('POST', '/api/targets', { branch_id: bid, values: { food_max: 500 } }, ck)).status, 400);
+  assert.equal((await call('POST', '/api/targets', { branch_id: 9999, values: { food_max: 30 } }, ck)).status, 400);
+});

@@ -3,6 +3,7 @@
 import { signSso, newSecret, totpOk, otpUri, randomHex } from './crypto.js';
 import { SITES } from './sites.js';
 import { edgeCacheJson } from './pg.js';
+import { buildInsight, addNotes, DEFAULTS, KEYS } from '../../insight.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m, s = 400) => new HttpError(s, m);
@@ -22,6 +23,8 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
   const secure = url.protocol === 'https:' ? '; Secure' : '';
   const allBranches = () => db.all('select id, name, address, active from hub_branches order by id');
   const syncSite = id => { const s = sites.find(x => x.id === id && x.sync_url); if (!s) throw bad('Trang này chưa cấu hình đồng bộ'); return s; };
+  // Mục tiêu và ngưỡng cảnh báo riêng từng chi nhánh (bảng hub_dash_targets, SQL 03). Chưa chạy SQL 03 thì coi như chưa đặt, Dashboard vẫn chạy với mức mặc định.
+  const targetsMap = async () => { const m = new Map(); try { for (const r of await db.all('select branch_id, key, value from hub_dash_targets')) m.set(r.branch_id, { ...(m.get(r.branch_id) || {}), [r.key]: Number(r.value) }); } catch {} return m; };
   const grantsOf = async id => (await db.all('select site from hub_grants where user_id = ?', id)).map(r => r.site);
 
   async function push(siteId, account) {
@@ -222,7 +225,14 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
         payload = res.d; ts = res.t;
         if (okAll(payload)) dbCache.set(key, { t: ts, payload });
       }
-      return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches: payload.branches, sites: payload.sites });
+      payload.sites.forEach(addNotes); const ins = buildInsight({ sites: payload.sites, targets: await targetsMap(), days }); // mục Nhận định ghép từ số của TÀI CHÍNH và KIỂM KHO CN, đặt đầu trang
+      return json(200, { at: new Date(ts).toISOString(), days, branch: hq ? 'kho' : branch, branches: payload.branches, sites: ins ? [ins, ...payload.sites] : payload.sites });
+    }
+    if (P === '/api/targets' && M === 'GET') { const t = await targetsMap(), act = (await allBranches()).filter(b => b.active); return json(200, { defaults: DEFAULTS, branches: act.map(b => ({ id: b.id, name: b.name, values: t.get(b.id) || {} })), kho: { id: 9001, name: 'Kho Tổng', values: t.get(9001) || {} } }); }
+    if (P === '/api/targets' && M === 'POST') { // chỉ admin tổng (quản lý chi nhánh đã bị chặn ở trên); giá trị trống = quay về mặc định
+      const id = Number(body.branch_id); if (!Number.isInteger(id) || id < 1 || (id !== 9001 && !(await allBranches()).some(b => b.id === id))) throw bad('Chi nhánh không hợp lệ');
+      for (const k of KEYS) { if (!(k in (body.values || {}))) continue; const raw = body.values[k]; if (raw === null || raw === '') { await db.run('delete from hub_dash_targets where branch_id = ? and key = ?', id, k); continue; } const v = Number(raw); if (!Number.isFinite(v) || v < 0 || v > (k === 'rev_day' ? 1e11 : 100)) throw bad('Giá trị không hợp lệ: ' + k); await db.run('insert into hub_dash_targets (branch_id, key, value) values (?,?,?) on conflict (branch_id, key) do update set value = excluded.value', id, k, v); }
+      return json(200, { ok: true });
     }
     if (P === '/api/accounts' && M === 'GET') return json(200, await db.all('select a.*, b.name branch_name from hub_accounts a left join hub_branches b on b.id = a.branch_id order by a.site, a.name'));
     if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(200, { ok: true }); }

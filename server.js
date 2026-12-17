@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { dashboardHtml } from './pwa.js';
 import { signSso } from './sso.js';
+import { buildInsight, addNotes, DEFAULTS, KEYS } from './insight.js';
 import { newSecret, totpOk, otpUri } from './totp.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUBLIC = path.join(ROOT, 'public');
@@ -34,6 +35,7 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
     create table if not exists accounts (id integer primary key autoincrement, site text not null, username text not null, name text not null, branch_id integer, active integer not null default 1, unique (site, username));`);
   try { db.exec("alter table hub_users add column kind text not null default 'owner'"); } catch {} // v7: 'owner' = admin tổng, 'manager' = quản lý chi nhánh đăng nhập ở hub
   try { db.exec('alter table hub_users add column branch_id integer'); } catch {}
+  db.exec('create table if not exists dash_targets (branch_id integer not null, key text not null, value real not null, primary key (branch_id, key))'); // mục tiêu và ngưỡng cảnh báo của Dashboard, riêng từng chi nhánh; thiếu thì dùng mặc định
   db.exec('create table if not exists hub_grants (user_id integer not null, site text not null, primary key (user_id, site))'); // quản lý nào được vào trang nào
   try { db.exec("alter table hub_users add column totp text not null default ''"); } catch {} // v6: khóa xác thực 2 bước đã bật (trống = chưa bật)
   try { db.exec("alter table hub_users add column totp_new text not null default ''"); } catch {} // khóa đang chờ xác nhận
@@ -50,6 +52,7 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
   const sites = () => JSON.parse(fs.readFileSync(sitesFile, 'utf8'));
   const syncSite = id => { const s = sites().find(x => x.id === id && x.sync_url); if (!s) throw bad('Trang này chưa cấu hình đồng bộ'); return s; };
   const allBranches = () => q('select id, name, address, active from branches order by id');
+  const targetsMap = () => { const m = new Map(); for (const r of q('select * from dash_targets')) m.set(r.branch_id, { ...(m.get(r.branch_id) || {}), [r.key]: r.value }); return m; };
 
   // Đẩy chi nhánh (và một tài khoản) sang trang con. Lỗi thì báo rõ, không lưu gì ở trang tổng.
   async function push(siteId, account) {
@@ -200,7 +203,14 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
             return { ...head, ok: true, data: d };
           } catch { return { ...head, ok: false, error: 'Chưa kết nối được. Kiểm tra trang này đang chạy.' }; }
         }));
-        return json(res, 200, { at: new Date().toISOString(), days, branch: hq ? 'kho' : branch, branches: allBranches().filter(b => b.active), sites: got });
+        got.forEach(addNotes); const ins = buildInsight({ sites: got, targets: targetsMap(), days }); // mục Nhận định ghép từ số của TÀI CHÍNH và KIỂM KHO CN, đặt đầu trang
+        return json(res, 200, { at: new Date().toISOString(), days, branch: hq ? 'kho' : branch, branches: allBranches().filter(b => b.active), sites: ins ? [ins, ...got] : got });
+      }
+      if (P === '/api/targets' && M === 'GET') return json(res, 200, { defaults: DEFAULTS, branches: allBranches().filter(b => b.active).map(b => ({ id: b.id, name: b.name, values: targetsMap().get(b.id) || {} })), kho: { id: 9001, name: 'Kho Tổng', values: targetsMap().get(9001) || {} } });
+      if (P === '/api/targets' && M === 'POST') { // chỉ admin tổng (quản lý chi nhánh đã bị chặn ở trên); giá trị trống = quay về mặc định
+        const id = Number(body.branch_id); if (!Number.isInteger(id) || id < 1 || (id !== 9001 && !allBranches().some(b => b.id === id))) throw bad('Chi nhánh không hợp lệ');
+        for (const k of KEYS) { if (!(k in (body.values || {}))) continue; const raw = body.values[k]; if (raw === null || raw === '') { run('delete from dash_targets where branch_id = ? and key = ?', id, k); continue; } const v = Number(raw); if (!Number.isFinite(v) || v < 0 || v > (k === 'rev_day' ? 1e11 : 100)) throw bad('Giá trị không hợp lệ: ' + k); run('insert into dash_targets (branch_id, key, value) values (?,?,?) on conflict(branch_id, key) do update set value = excluded.value', id, k, v); }
+        return json(res, 200, { ok: true });
       }
       if (P === '/api/accounts' && M === 'GET') return json(res, 200, q('select a.*, b.name branch_name from accounts a left join branches b on b.id = a.branch_id order by a.site, a.name'));
       if (P === '/api/accounts' && M === 'POST') { await saveAccount(body); return json(res, 200, { ok: true }); }
