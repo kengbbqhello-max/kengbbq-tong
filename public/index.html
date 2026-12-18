@@ -48,7 +48,35 @@ import { ic, gi } from '/icons.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (msg, err) => { let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('popover', 'manual'); document.body.append(t); } t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; try { t.hidePopover(); t.showPopover(); } catch {} /* popover: nằm trên cả cửa sổ <dialog>, nếu không lỗi bị che mất */ clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; try { t.hidePopover(); } catch {} }, err ? 6000 : 2500); };
-const api = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'Có lỗi xảy ra'), { status: r.status, hint: d.hint, need_otp: d.need_otp }); return d; };
+const SWR_PREF = 'swr:v1:', SWR_MAX = 250 * 1024;
+const swrInflight = new Map();
+const swrKey = p => `${SWR_PREF}${me?.user?.username || '0'}:${p}`;
+const swrRead = k => { try { const r = sessionStorage.getItem(k); return r ? JSON.parse(r) : null; } catch { return null; } };
+const swrWrite = (k, d) => {
+  try {
+    const raw = JSON.stringify({ t: Date.now(), d });
+    if (raw.length > SWR_MAX) return;
+    try { sessionStorage.setItem(k, raw); } catch {
+      const ks = Object.keys(sessionStorage).filter(x => x.startsWith(SWR_PREF)).map(x => ({ x, t: swrRead(x)?.t || 0 })).sort((a, b) => a.t - b.t);
+      for (const it of ks.slice(0, Math.max(1, Math.ceil(ks.length / 2)))) sessionStorage.removeItem(it.x);
+      try { sessionStorage.setItem(k, raw); } catch {}
+    }
+  } catch {}
+};
+const clearSwrCache = () => { swrInflight.clear(); try { Object.keys(sessionStorage).filter(k => k.startsWith(SWR_PREF)).forEach(k => sessionStorage.removeItem(k)); } catch {} };
+const clearAllClientCache = () => {
+  clearSwrCache();
+  try { sessionStorage.removeItem('me:v1'); Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); } catch {}
+};
+try { Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); } catch {}
+const swrPrefetch = p => {
+  if (!me?.user?.username || !p.startsWith('/api/') || p.startsWith('/api/sso') || p.startsWith('/api/backup')) return;
+  const k = swrKey(p), hit = swrRead(k);
+  if ((hit && Date.now() - hit.t < 10_000) || swrInflight.has(k)) return;
+  const req = api(p).then(d => { swrWrite(k, d); return d; }).catch(() => null).finally(() => swrInflight.delete(k));
+  swrInflight.set(k, req);
+};
+const api = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); const d = await r.json().catch(() => ({})); if (!r.ok) { if (r.status === 401) clearAllClientCache(); throw Object.assign(new Error(d.error || 'Có lỗi xảy ra'), { status: r.status, hint: d.hint, need_otp: d.need_otp }); } if (body) clearSwrCache(); return d; };
 const safe = fn => {
   let busy = false;
   return async function (...a) {
@@ -85,7 +113,20 @@ function mountShell() {
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
     <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
-  $('#out').onclick = async () => { sessionStorage.removeItem('me:v1'); Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k)); await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { clearAllClientCache(); await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  let hoverT;
+  const pfEl = a => {
+    const h = (a?.getAttribute('href') || '').replace(/^#\/?/, '');
+    if (h === 'dashboard') swrPrefetch(`/api/dashboard?days=${dbDays}&branch=${dbBranch}`);
+    else if (h === 'chi-nhanh') swrPrefetch('/api/branches');
+    else if (h === 'tai-khoan') { swrPrefetch('/api/accounts'); swrPrefetch('/api/branches'); }
+    else if (h === 'quan-ly-cn') { swrPrefetch('/api/managers'); swrPrefetch('/api/branches'); }
+    else if (h === 'quan-tri') swrPrefetch('/api/owners');
+  };
+  const wrap = $('#hubWrap');
+  wrap?.addEventListener('pointerenter', e => { const a = e.target.closest?.('.hub-nav a, .site-card.pin'); if (!a) return; clearTimeout(hoverT); hoverT = setTimeout(() => pfEl(a), 65); }, true);
+  wrap?.addEventListener('pointerleave', e => { if (e.target.closest?.('.hub-nav a, .site-card.pin')) clearTimeout(hoverT); }, true);
+  wrap?.addEventListener('touchstart', e => { const a = e.target.closest?.('.hub-nav a, .site-card.pin'); if (a) pfEl(a); }, { passive: true, capture: true });
   for (const s of me.sites || []) { try { const o = new URL(s.url).origin; if (!document.head.querySelector(`link[rel="preconnect"][href="${o}"]`)) { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = o; document.head.append(l); } } catch {} }
   shellMounted = true;
 }
@@ -116,8 +157,7 @@ async function start() {
     if (!shellMounted || changed) { mountShell(); await renderRoute(); }
   } catch (e) {
     if (e?.status === 401 || !cached?.user) {
-      sessionStorage.removeItem('me:v1');
-      Object.keys(localStorage).filter(k => k.startsWith('swr:')).forEach(k => localStorage.removeItem(k));
+      clearAllClientCache();
       return login(e.hint);
     }
     toast('Mất kết nối tạm thời, đang giữ phiên hiện tại', true);
@@ -176,7 +216,7 @@ function sectionHtml(s) {
 async function pageDashboard() {
   clearInterval(dbTimer); dbTimer = null;
   let lastData = null;
-  const bk = 'swr:' + me.user.username + ':branches';
+  const bk = swrKey('branches');
   const renderBranchOpts = list => {
     const dbb = $('#dbb'); if (!dbb) return;
     dbb.innerHTML = `<option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${list.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}`;
@@ -187,7 +227,7 @@ async function pageDashboard() {
     if (Array.isArray(d.branches)) {
       const act = d.branches.filter(b => b.active !== false);
       renderBranchOpts(act);
-      if (!stale) { try { localStorage.setItem(bk, JSON.stringify(act)); } catch {} }
+      if (!stale) swrWrite(bk, act);
     }
     const all = d.sites; if (!all.some(s => s.id === dbHub)) dbHub = '';
     $('#dbh').innerHTML = '<option value="">Chọn Danh Mục</option>' + all.map(s => `<option value="${esc(s.id)}" ${s.id === dbHub ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
@@ -199,15 +239,14 @@ async function pageDashboard() {
     $$('[data-csv]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.csv.split(':'), t = shown.find(x => x.id === id).data.tables[Number(i)]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvOf(t.cols, t.rows)], { type: 'text/csv;charset=utf-8' })); a.download = `${id}-${t.title.replace(/\s+/g, '-')}.csv`; a.click(); URL.revokeObjectURL(a.href); });
   };
   const draw = async (cached, fresh) => { // cached: hiện ngay số lần trước trong lúc chờ số mới
-    const url = `/api/dashboard?days=${dbDays}&branch=${dbBranch}`, key = 'swr:' + me.user.username + ':' + url, n = ++dbSeq;
-    const old = cached && localStorage.getItem(key); if (old) paint(JSON.parse(old), true);
-    const d = await api(url + (fresh ? '&fresh=1' : ''));
+    const url = `/api/dashboard?days=${dbDays}&branch=${dbBranch}`, key = swrKey(url), n = ++dbSeq;
+    const hit = cached && swrRead(key);
+    if (hit) { paint(hit.d, true); if (!fresh && Date.now() - hit.t < 10_000) { paint(hit.d, false); return; } }
+    const d = await ((!fresh && swrInflight.get(key)) || api(url + (fresh ? '&fresh=1' : '')));
     if (n !== dbSeq || !$('#db')) return;
-    try { localStorage.setItem(key, JSON.stringify(d)); } catch {}
-    paint(d, false);
+    if (d) { swrWrite(key, d); paint(d, false); }
   };
-  let brs = [];
-  try { brs = (JSON.parse(localStorage.getItem(bk) || '[]') || []).filter(b => b.active !== false); } catch {}
+  const brs = (swrRead(bk)?.d || []).filter(b => b.active !== false);
   $('#page').innerHTML = `<h1>Dashboard Tổng</h1><p class="lead">Số liệu đọc trực tiếp từ các trang quản trị, chỉ để xem. Kho Tổng được tách riêng như một chi nhánh: chọn "Kho Tổng" để chỉ xem kho, chọn một chi nhánh thì ẩn Kho Tổng.</p>
     <div class="db-bar"><div class="tabs">${[[1, 'Hôm nay'], [7, '7 ngày'], [30, '30 ngày']].map(([n, l]) => `<button data-d="${n}" class="${dbDays === n ? 'on' : ''}">${l}</button>`).join('')}</div>
       <select id="dbh" aria-label="Chọn Danh Mục"><option value="">Chọn Danh Mục</option></select><select id="dbb" aria-label="Chọn chi nhánh"><option value="0">Tất cả (Kho Tổng + chi nhánh)</option><option value="kho" ${dbBranch === 'kho' ? 'selected' : ''}>Kho Tổng</option>${brs.map(b => `<option value="${b.id}" ${dbBranch === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
