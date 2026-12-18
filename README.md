@@ -62,3 +62,10 @@ Bảng trong `tables` có thể kèm `wide: true` (chiếm cả hàng, dùng cho
 - Icon "Thêm vào màn hình chính" riêng cho từng trang (manifest + apple-touch-icon): Tổng (logo nền nâu), Kho (logo be, nền nâu), QL Khách Hàng (xanh lá đậm), QL Nhân Sự (be), Tài Chính (navy), Kiểm Kho (logo kem sáng, nền cam), Dashboard Tổng (logo màu đất, nền đen; trang `/dashboard.html` mở thẳng Dashboard).
 - Tạo lại icon: `node scripts/tao-icon.mjs` (bảng ICONS trong file: đổi màu rồi chạy lại); xem thử: `node scripts/tao-icon.mjs xem`. Muốn dùng ảnh riêng: thay thẳng `icon-512.png`, `icon-192.png`, `apple-touch-icon.png` trong thư mục public của trang.
 - Icon đã thêm trước đây không tự đổi: xóa icon cũ trên điện thoại rồi thêm lại.
+
+## v10.4: Nhận định kinh doanh (2026-12-17, đã duyệt kế hoạch, chạy trên demo, chờ deploy)
+- Mục "Nhận định kinh doanh" đầu Dashboard: thẻ doanh thu, lãi ròng, giá vốn %, lương %, hàng hủy %, hòa vốn/ngày, có màu xanh/vàng/đỏ, ▲▼ so với kỳ liền trước, thanh tiến độ mục tiêu, bảng chỉ số từng chi nhánh và bảng "Món xuất dùng nhiều nhất (ước tính bán ra)".
+- Nút "Đặt mục tiêu" (admin tổng): mục tiêu doanh thu/ngày và ngưỡng giá vốn 35%, lương 25%, hủy 5%, doanh thu giảm 10%, riêng từng chi nhánh, để trống là mặc định. Lưu ở bảng `dash_targets` (local) / `hub_dash_targets` (cloud, chạy `supabase/03-dash-targets.sql` trước khi deploy).
+- Lời khuyên là quy tắc cố định trong `insight.js` (không phải AI), gắn vào từng chỉ số, bảng và cảnh báo. Dùng chung cho bản local (`server.js`) và cloud (`src/cloud/hub.js`).
+- Số thô lấy từ `insights` của TÀI CHÍNH (kỳ này và kỳ trước) và bảng "Món xuất dùng" của KIỂM KHO CN. Hạn chế: kỳ trước chưa có giá vốn (KIỂM KHO CN chỉ trả N ngày gần nhất), Kho Tổng không có doanh thu kỳ trước, "bán ra" chỉ là ước tính từ xuất dùng.
+- Deploy cần cả: hub (code + SQL 03), TÀI CHÍNH (report.js, cả `src/cloud/report.js`), KIỂM KHO CN (`summary.js`, `src/cloud/summary.js`).
