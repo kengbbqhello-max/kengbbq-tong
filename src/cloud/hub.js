@@ -138,7 +138,7 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       if (cookie) await db.run('delete from hub_sessions where token = ?', cookie);
       return json(200, { ok: true }, {}, [`sid_hub=; HttpOnly; Path=/; Max-Age=0${secure}`, cookieStr('sc_hub', '', { maxAge: 0, secure: isSecure })]);
     }
-    const forceDb = P === '/api/me' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P.startsWith('/api/totp/');
+    const forceDb = P === '/api/me' || P === '/api/session' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P.startsWith('/api/totp/');
     const respCookies = [];
     let userRow = null;
     if (cookie && !forceDb && sessionSecret && scCookie) {
@@ -154,12 +154,19 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
         }
       }
     }
-    if (!userRow) return json(401, { error: 'Vui lòng đăng nhập', hint: demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '' }, {}, scCookie ? [cookieStr('sc_hub', '', { maxAge: 0, secure: isSecure })] : []);
+    if (!userRow) {
+      const clearSc = scCookie ? [cookieStr('sc_hub', '', { maxAge: 0, secure: isSecure })] : [];
+      const hint = demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '';
+      if (P === '/api/session' && M === 'GET') return json(200, { authenticated: false, user: null, hint }, {}, clearSc);
+      return json(401, { error: 'Vui lòng đăng nhập', hint }, {}, clearSc);
+    }
     const { granted: rawGranted, ...user } = userRow;
     const mgr = user.kind === 'manager', granted = mgr ? (Array.isArray(rawGranted) ? rawGranted : []) : null;
     const okJson = (status, data, headers = {}) => json(status, data, headers, respCookies);
-    if (mgr && !['/api/me', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
-    if (P === '/api/me' && M === 'GET') return okJson(200, { user, sites: sites.filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url })) });
+    if (mgr && !['/api/me', '/api/session', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
+    const meSites = () => sites.filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url }));
+    if (P === '/api/session' && M === 'GET') return okJson(200, { authenticated: true, user, sites: meSites() });
+    if (P === '/api/me' && M === 'GET') return okJson(200, { user, sites: meSites() });
     if (P === '/api/sso' && M === 'POST') {
       const s = sites.find(x => x.id === body.site && (!mgr || granted.includes(x.id))); if (!s) throw bad('Không tìm thấy trang này', 404);
       if (!syncSecret) throw bad('Chưa cài khóa bí mật SYNC_SECRET cho trang tổng', 503);

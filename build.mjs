@@ -1,5 +1,5 @@
 // Dựng dist cho Cloudflare Pages: node build.mjs (project kengbbq-tong).
-// Gộp CSS theo từng trang, minify JS/CSS bằng esbuild, rồi hash asset (/assets/<name>.<hash>.<ext>) để cache immutable 1 năm.
+// Gộp CSS (gồm inline <style>), tách & minify inline <script type="module"> và JS/CSS bằng esbuild, hash asset (/assets/<name>.<hash>.<ext>), sinh robots.txt & Service Worker (sw.js).
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { extname, basename, join } from 'node:path';
@@ -56,20 +56,41 @@ for (const f of jsFiles) {
 const cssRaw = new Map(cssFiles.map(f => [f, readFileSync(join('dist', f), 'utf8')]));
 const cssBundles = new Map();
 const cssLinkRe = /(?:<link\s+rel=["']stylesheet["']\s+href=["']\/([^"'/?#]+\.css)["']\s*\/?>\s*)+/gi;
-const bundleCssInHtml = (html, label) => html.replace(cssLinkRe, block => {
-  const hrefs = [...block.matchAll(/href=["']\/([^"'/?#]+\.css)["']/gi)].map(m => m[1]);
-  const key = hrefs.join('+');
-  if (!cssBundles.has(key)) {
-    for (const h of hrefs) if (!cssRaw.has(h)) throw new Error(`Thiếu file CSS /${h} trong ${label}`);
-    const min = transformSync(hrefs.map(h => cssRaw.get(h)).join('\n'), { loader: 'css', minify: true }).code;
-    const name = hrefs.length === 1 ? basename(hrefs[0], '.css') : 'app';
-    const url = `/assets/${name}.${hash8(min)}.css`;
-    writeFileSync(join('dist', url.slice(1)), min);
-    writtenAssets.add(url);
-    cssBundles.set(key, { url, css: min });
-  }
-  return `<link rel="stylesheet" href="${cssBundles.get(key).url}">\n`;
-});
+const inlineJsBundles = new Map();
+
+const processHtml = (rawHtml, label) => {
+  let inlineCss = '';
+  let html = rawHtml.replace(/<style>([\s\S]*?)<\/style>\s*/gi, (_, css) => { inlineCss += '\n' + css; return ''; });
+  html = html.replace(cssLinkRe, block => {
+    const hrefs = [...block.matchAll(/href=["']\/([^"'/?#]+\.css)["']/gi)].map(m => m[1]);
+    const key = hrefs.join('+') + (inlineCss ? '+inline:' + hash8(inlineCss) : '');
+    if (!cssBundles.has(key)) {
+      for (const h of hrefs) if (!cssRaw.has(h)) throw new Error(`Thiếu file CSS /${h} trong ${label}`);
+      const min = transformSync(hrefs.map(h => cssRaw.get(h)).join('\n') + inlineCss, { loader: 'css', minify: true }).code;
+      const name = hrefs.length === 1 && !inlineCss ? basename(hrefs[0], '.css') : 'app';
+      const url = `/assets/${name}.${hash8(min)}.css`;
+      writeFileSync(join('dist', url.slice(1)), min);
+      writtenAssets.add(url);
+      cssBundles.set(key, { url, css: min });
+    }
+    return `<link rel="stylesheet" href="${cssBundles.get(key).url}">\n`;
+  });
+  html = applyMap(html, finalMap);
+  html = html.replace(/<script\s+type=["']module["']>([\s\S]*?)<\/script>/gi, (_, code) => {
+    const min = transformSync(code, { loader: 'js', minify: true, target: 'es2022' }).code;
+    const h = hash8(min);
+    if (!inlineJsBundles.has(h)) {
+      const url = `/assets/hub.${h}.js`;
+      writeFileSync(join('dist', url.slice(1)), min);
+      writtenAssets.add(url);
+      inlineJsBundles.set(h, { url, code: min });
+    }
+    return `<script type="module" src="${inlineJsBundles.get(h).url}"></script>`;
+  });
+  return html;
+};
+
+const swSnippet = `<script>(()=>{if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));const show=on=>{let b=document.getElementById('keng-off');if(!on){if(!b){b=document.createElement('div');b.id='keng-off';b.setAttribute('role','status');b.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;padding:10px 14px;border-radius:12px;background:#241a12;color:#fff;font:600 13px/1.3 sans-serif;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)';b.textContent='Mất kết nối mạng — đang giữ giao diện tạm thời';document.body.appendChild(b);}}else if(b)b.remove();};addEventListener('offline',()=>show(false));addEventListener('online',()=>show(true));if(!navigator.onLine)show(false);})();</script>`;
 
 const oldUrls = [...finalMap.keys(), ...cssFiles.map(f => '/' + f)];
 const verifyText = (label, text) => {
@@ -92,14 +113,27 @@ const verifyText = (label, text) => {
 
 for (const f of htmlFiles) {
   const htmlPath = join('dist', f);
-  const updated = applyMap(bundleCssInHtml(readFileSync(htmlPath, 'utf8'), f), finalMap);
+  let updated = processHtml(readFileSync(htmlPath, 'utf8'), f);
+  updated = updated.replace(/<\/body>/i, swSnippet + '\n</body>');
   writeFileSync(htmlPath, updated);
   verifyText(f, updated);
 }
 for (const f of cssFiles) unlinkSync(join('dist', f));
 for (const { url, css } of cssBundles.values()) verifyText(url, css);
+for (const { url, code } of inlineJsBundles.values()) verifyText(url, code);
 for (const f of jsFiles) verifyText(finalMap.get('/' + f), finalContents.get(f));
 
+const buildHash = hash8([...writtenAssets].sort().join('|'));
+const precache = ['/', '/dashboard.html', '/logo.png', '/fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2', '/fonts/plus-jakarta-sans-latin-wght-normal.woff2', ...writtenAssets];
+writeFileSync('dist/sw.js', `const PFX='keng-tong-',C=PFX+'${buildHash}',P=${JSON.stringify(precache)};
+self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(P)).then(()=>self.skipWaiting()));});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith(PFX)&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;const p=u.pathname;if(p.startsWith('/api/')||p.startsWith('/internal/')||p==='/sso'||p==='/sw.js')return;
+if(p.startsWith('/assets/')||p.startsWith('/fonts/')){e.respondWith(caches.match(r).then(c=>c||fetch(r).then(res=>{if(res.ok&&res.type==='basic'){const cp=res.clone();caches.open(C).then(ca=>ca.put(r,cp));}return res;})));return;}
+if(r.mode==='navigate'){e.respondWith(caches.open(C).then(async ca=>{const hit=await ca.match(r),net=fetch(r,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected)ca.put(r,res.clone());return res;}).catch(()=>hit);return hit||net;}));}});
+`);
+
+writeFileSync('dist/robots.txt', 'User-agent: *\nDisallow: /\n');
 writeFileSync('dist/_routes.json', JSON.stringify({ version: 1, include: ['/api/*'], exclude: [] }, null, 1));
 writeFileSync('wrangler.toml', `# Tạo tự động bởi build.mjs (không sửa tay, không đưa lên GitHub)
 name = "kengbbq-tong"
@@ -107,7 +141,7 @@ pages_build_output_dir = "dist"
 compatibility_date = "2026-04-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Cho code chạy gần database (Supabase Tokyo), đỡ mỗi truy vấn một vòng xa
+# Cho code chạy gần database (Supabase Singapore), đỡ mỗi truy vấn một vòng xa
 [placement]
 mode = "smart"
 
@@ -116,13 +150,31 @@ mode = "smart"
 binding = "HYPERDRIVE"
 id = "070088671a13463d8c348a61fa56b50b"
 `);
-writeFileSync('dist/_headers', [
-  '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n',
-  '/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n',
-  '/vendor/*\n  Cache-Control: public, max-age=2592000\n',
-  '/img/*\n  Cache-Control: public, max-age=604800\n',
-  '/logo.png\n  Cache-Control: public, max-age=604800\n',
-  '/*.html\n  Cache-Control: no-cache\n',
-  '/\n  Cache-Control: no-cache\n',
-].join(''));
-console.log(`Đã dựng dist (${writtenAssets.size} assets đã minify & hash)`);
+writeFileSync('dist/_headers', `/*
+  X-Robots-Tag: noindex, nofollow
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+/vendor/*
+  Cache-Control: public, max-age=2592000
+/img/*
+  Cache-Control: public, max-age=2592000
+/logo.png
+  Cache-Control: public, max-age=2592000
+/icon-*.png
+  Cache-Control: public, max-age=2592000
+/apple-touch-icon.png
+  Cache-Control: public, max-age=2592000
+/sw.js
+  Cache-Control: no-cache
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+/
+  Cache-Control: public, max-age=0, must-revalidate
+`);
+console.log(`Đã dựng dist (${writtenAssets.size} assets đã minify & hash + sw.js + robots.txt)`);

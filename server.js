@@ -141,10 +141,16 @@ export function createHub({ dbPath = ':memory:', demo = false, sitesFile = path.
       }
       if (P === '/api/logout' && M === 'POST') { const t = cookie(req); if (t) run('delete from sessions where token = ?', t); return json(res, 200, { ok: true }, { 'Set-Cookie': 'sid_hub=; HttpOnly; Path=/; Max-Age=0' }); }
       const user = userOf(req);
-      if (!user) return json(res, 401, { error: 'Vui lòng đăng nhập', hint: demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '' });
+      const hint = demo ? 'Tài khoản demo: tong · Mật khẩu: demo1234' : '';
+      if (!user) {
+        if (P === '/api/session' && M === 'GET') return json(res, 200, { authenticated: false, user: null, hint });
+        return json(res, 401, { error: 'Vui lòng đăng nhập', hint });
+      }
       const mgr = user.kind === 'manager', granted = mgr ? grantsOf(user.id) : null;
-      if (mgr && !['/api/me', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
-      if (P === '/api/me' && M === 'GET') return json(res, 200, { user, sites: sites().filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url })) });
+      if (mgr && !['/api/me', '/api/session', '/api/sso'].includes(P)) throw bad('Tài khoản quản lý chi nhánh không có quyền này', 403);
+      const meSites = () => sites().filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url }));
+      if (P === '/api/session' && M === 'GET') return json(res, 200, { authenticated: true, user, sites: meSites() });
+      if (P === '/api/me' && M === 'GET') return json(res, 200, { user, sites: meSites() });
       if (P === '/api/sso' && M === 'POST') { // đăng nhập một lần: cấp mã 30 giây cho đúng trang được chọn, trang đó tự đăng nhập bằng tài khoản quản lý chuỗi của nó
         const s = sites().find(x => x.id === body.site && (!mgr || granted.includes(x.id))); if (!s) throw bad('Không tìm thấy trang này', 404);
         if (!syncSecret) throw bad('Chưa cài khóa bí mật SYNC_SECRET cho trang tổng', 503);

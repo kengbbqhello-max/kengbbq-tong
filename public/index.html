@@ -3,9 +3,12 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>KẺNG BBQ TỔNG</title>
+<meta name="description" content="Cổng quản trị chuỗi và dashboard tổng hợp nội bộ Kẻng BBQ.">
+<meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/logo.png"><!--pwa--><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="KẺNG TỔNG"><!--/pwa-->
 <meta name="theme-color" content="#47382b">
 <link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" crossorigin>
+<link rel="modulepreload" href="/icons.js">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/nv.css">
 <style>
@@ -114,7 +117,7 @@ function mountShell() {
   const mgr = me.user.kind === 'manager';
   document.body.className = ''; $('#app').style.display = '';
   const tab = (id, label) => `<a href="#/${id}" data-nav="${id}">${label}</a>`;
-  $('#app').innerHTML = `<div class="hub" id="hubWrap"><div class="hub-top"><a class="brand" href="#/"><img src="/logo.png" alt="Logo Kẻng BBQ"><span><b>KẺNG BBQ TỔNG</b><small>Hệ thống quản lý chuỗi</small></span></a>
+  $('#app').innerHTML = `<div class="hub" id="hubWrap"><div class="hub-top"><a class="brand" href="#/"><img src="/logo.png" width="46" height="46" alt="Logo Kẻng BBQ"><span><b>KẺNG BBQ TỔNG</b><small>Hệ thống quản lý chuỗi</small></span></a>
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
     <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
@@ -153,7 +156,12 @@ async function start() {
     me = cached; mountShell(); renderRoute();
   }
   try {
-    const fresh = await api('/api/me');
+    const res = await api('/api/session');
+    if (!res?.authenticated) {
+      clearAllClientCache();
+      return login(res?.hint);
+    }
+    const fresh = { user: res.user, sites: res.sites };
     const changed = !cached || JSON.stringify(cached) !== JSON.stringify(fresh);
     me = fresh;
     try { sessionStorage.setItem('me:v1', JSON.stringify(fresh)); } catch {}
@@ -388,7 +396,7 @@ function login(hint) {
   sessionStorage.removeItem('me:v1');
   document.body.className = 'auth';
   $('#app').style.display = 'contents';
-  $('#app').innerHTML = `<section class="auth-hero"><img src="/logo.png" alt="Logo Kẻng BBQ — Hệ thống lẩu nướng"><div class="name">KẺNG BBQ TỔNG</div><div class="sub">Cửa vào của cả chuỗi. Đăng nhập để chọn trang quản trị, tạo chi nhánh và tài khoản quản lý.</div>
+  $('#app').innerHTML = `<section class="auth-hero"><img src="/logo.png" width="76" height="76" alt="Logo Kẻng BBQ — Hệ thống lẩu nướng"><div class="name">KẺNG BBQ TỔNG</div><div class="sub">Cửa vào của cả chuỗi. Đăng nhập để chọn trang quản trị, tạo chi nhánh và tài khoản quản lý.</div>
       <ul><li>${gi('store')} Kho Tổng: kho, nhập hàng, bán hàng</li><li>${gi('users')} QL Nhân Sự: ca làm, công, lương theo chi nhánh</li><li>${gi('contact')} QL Khách Hàng: booking, feedback, thống kê khách</li><li>${gi('plus')} Thêm trang quản trị khác sau này</li></ul></section>
     <section class="auth-pane"><form class="card" id="f" style="padding:30px;width:min(400px,100%)"><h1>Đăng nhập admin tổng</h1><p class="muted" style="margin-top:0">Chỉ dành cho chủ chuỗi</p>
       <p><label for="u">Tên đăng nhập</label><input id="u" autocomplete="username" required autofocus></p><p><label for="p">Mật khẩu</label><input id="p" type="password" autocomplete="current-password" required></p><p id="otpbox" hidden><label for="o">Mã xác thực 6 số (app Authenticator)</label><input id="o" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></p>
