@@ -142,7 +142,7 @@ CREATE INDEX IF NOT EXISTS ix_orders_ch_status_upd
   ON orders (channel, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS ix_orders_unpaid
   ON orders (customer_id, created_at)
-  WHERE total > paid AND status <> 'huy';
+  WHERE total > paid AND status NOT IN ('cho_xac_nhan', 'da_huy');
 CREATE INDEX IF NOT EXISTS ix_orders_created_desc
   ON orders (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS ix_stock_ins_unpaid

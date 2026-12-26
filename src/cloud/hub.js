@@ -3,7 +3,7 @@
 import { signSso, newSecret, totpOk, otpUri, randomHex } from './crypto.js';
 import { SITES } from './sites.js';
 import { edgeCacheJson } from './pg.js';
-import { signSession, verifySession, markRevoked, cookieStr } from './session-cookie.js';
+import { signSession, verifySession, persistRevoke, syncRevocations, cookieStr } from './session-cookie.js';
 import { buildInsight, addNotes, DEFAULTS, KEYS } from '../../insight.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -105,7 +105,7 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       if (want.length) await t.run('insert into hub_grants (user_id, site) select ?, u.s from unnest(?::text[]) as u(s)', uid, want);
     });
     if (password || !active) await db.run('delete from hub_sessions where user_id = ?', uid);
-    markRevoked('hub', uid);
+    await persistRevoke(db, 'hub', uid);
     return uid;
   }
 
@@ -135,13 +135,17 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       return json(200, { ok: true }, {}, cookies);
     }
     if (P === '/api/logout' && M === 'POST') {
-      if (cookie) await db.run('delete from hub_sessions where token = ?', cookie);
+      if (cookie) {
+        const row = await db.get('delete from hub_sessions where token = ? returning user_id', cookie);
+        if (row?.user_id) await persistRevoke(db, 'hub', row.user_id);
+      }
       return json(200, { ok: true }, {}, [`sid_hub=; HttpOnly; Path=/; Max-Age=0${secure}`, cookieStr('sc_hub', '', { maxAge: 0, secure: isSecure })]);
     }
-    const forceDb = P === '/api/me' || P === '/api/session' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P.startsWith('/api/totp/');
+    const forceDb = (M !== 'GET' && M !== 'HEAD') || P === '/api/me' || P === '/api/session' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P.startsWith('/api/totp/');
     const respCookies = [];
     let userRow = null;
     if (cookie && !forceDb && sessionSecret && scCookie) {
+      await syncRevocations(db, 'hub', { request, waitUntil });
       userRow = await verifySession(sessionSecret, 'hub', cookie, scCookie);
     }
     if (!userRow && cookie) {
@@ -176,17 +180,17 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
     if (P === '/api/totp/enable' && M === 'POST') {
       const u = await db.get('select totp_new from hub_users where id = ?', user.id); if (!u.totp_new) throw bad('Hãy bấm "Bật xác thực 2 bước" trước');
       if (!await totpOk(u.totp_new, body.code)) throw bad('Mã chưa đúng. Kiểm tra giờ trên điện thoại rồi thử lại');
-      await db.run("update hub_users set totp = totp_new, totp_new = '' where id = ?", user.id); markRevoked('hub', user.id); return okJson(200, { ok: true });
+      await db.run("update hub_users set totp = totp_new, totp_new = '' where id = ?", user.id); await persistRevoke(db, 'hub', user.id); return okJson(200, { ok: true });
     }
     if (P === '/api/totp/disable' && M === 'POST') {
       const u = await db.get('select totp, (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.password ?? ''), user.id); if (!u.totp) throw bad('Chưa bật xác thực 2 bước');
       if (!u.ok || !await totpOk(u.totp, body.code)) throw bad('Sai mật khẩu hoặc mã xác thực', 403);
-      await db.run("update hub_users set totp = '' where id = ?", user.id); markRevoked('hub', user.id); return okJson(200, { ok: true });
+      await db.run("update hub_users set totp = '' where id = ?", user.id); await persistRevoke(db, 'hub', user.id); return okJson(200, { ok: true });
     }
     if (P === '/api/password' && M === 'POST') { // đổi mật khẩu của chính mình; các phiên khác bị đăng xuất, phiên hiện tại giữ nguyên
       const pw = String(body.password ?? ''); if (pw.length < 8) throw bad('Mật khẩu mới tối thiểu 8 ký tự');
       const u = await db.get('select (pass = extensions.crypt(?, pass)) as ok from hub_users where id = ?', String(body.old ?? ''), user.id); if (!u.ok) throw bad('Mật khẩu hiện tại không đúng', 403);
-      await db.run(`update hub_users set pass = ${HASH} where id = ?`, pw, user.id); await db.run('delete from hub_sessions where user_id = ? and token <> ?', user.id, cookie); markRevoked('hub', user.id); return okJson(200, { ok: true });
+      await db.run(`update hub_users set pass = ${HASH} where id = ?`, pw, user.id); await db.run('delete from hub_sessions where user_id = ? and token <> ?', user.id, cookie); await persistRevoke(db, 'hub', user.id); return okJson(200, { ok: true });
     }
     if (P === '/api/backup' && M === 'POST') { // xuất toàn bộ dữ liệu (mọi trang cùng database) cho tong gốc; trình duyệt tự mã hóa bằng mật khẩu rồi mới lưu file
       if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc sao lưu được', 403);
@@ -211,7 +215,7 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       if (old) { await db.run('update hub_users set name = ?, active = ? where id = ?', name, active, id); if (password) await db.run(`update hub_users set pass = ${HASH} where id = ?`, password, id); }
       else uid = await db.insert(`insert into hub_users (username, name, pass, kind, active) values (?, ?, ${HASH}, 'owner', ?)`, username, name, password, active);
       if (password || !active) await db.run('delete from hub_sessions where user_id = ?', uid);
-      markRevoked('hub', uid);
+      await persistRevoke(db, 'hub', uid);
       return okJson(200, { id: uid });
     }
     if (P === '/api/managers' && M === 'GET') return okJson(200, await managers());

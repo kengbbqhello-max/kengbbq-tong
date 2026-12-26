@@ -6,7 +6,7 @@ import { citext } from '@electric-sql/pglite/contrib/citext';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { wrapPglite, pgliteParsers } from '../src/cloud/pg.js';
 import { handle } from '../src/cloud/hub.js';
-import { signSession, verifySession, markRevoked, isRevoked } from '../src/cloud/session-cookie.js';
+import { signSession, verifySession, markRevoked, isRevoked, clearRevokeCache, syncRevocations } from '../src/cloud/session-cookie.js';
 
 const sites = [
   { id: 'nhansu', name: 'QL Nhân Sự', desc: 'n', icon: 'users', url: 'https://ns.test', sync_url: 'https://ns.test' },
@@ -81,4 +81,34 @@ test('Cụm 2 Hub: sc_hub giảm 1 DB query trên /api/branches & tamper tự fa
   const rTamper = await handle(new Request('https://hub.test/api/branches', { headers: { Cookie: `${sidC}; sc_hub=bad.sig` } }), { env, db: countedDb, sites });
   assert.equal(rTamper.status, 200);
   assert.ok(rTamper.headers.getSetCookie().some(c => c.startsWith('sc_hub=')), 'fallback DB phải cấp lại sc_hub');
+
+  // Thu hồi phiên xuyên isolate trên Hub: tong khóa tong2 -> POST chặn ngay 401, GET chặn sau sync
+  await pg.exec('create table if not exists app_session_revokes (scope text not null, user_id int not null default 0, revoked_at bigint not null, primary key (scope, user_id))');
+  const mkOwn = await handle(new Request('https://hub.test/api/owners', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sidC },
+    body: JSON.stringify({ username: 'tong2', name: 'Tổng 2', password: 'matkhau2', active: true }),
+  }), { env, db, sites });
+  assert.equal(mkOwn.status, 200);
+  const { id: ownId } = await mkOwn.json();
+  const l2 = await handle(new Request('https://hub.test/api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'tong2', password: 'matkhau2' }),
+  }), { env, db, sites });
+  const c2 = l2.headers.getSetCookie();
+  const sid2 = c2.find(c => c.startsWith('sid_hub='))?.split(';')[0];
+  const sc2 = c2.find(c => c.startsWith('sc_hub='))?.split(';')[0];
+  const ban2 = await handle(new Request('https://hub.test/api/owners', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sidC },
+    body: JSON.stringify({ id: ownId, name: 'Tổng 2', active: false }),
+  }), { env, db, sites });
+  assert.equal(ban2.status, 200);
+  clearRevokeCache();
+  const postRev = await handle(new Request('https://hub.test/api/branches', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: `${sid2}; ${sc2}` },
+    body: JSON.stringify({ name: 'CN lậu' }),
+  }), { env, db, sites });
+  assert.equal(postRev.status, 401);
+  await syncRevocations(db, 'hub', { force: true });
+  const getRev = await handle(new Request('https://hub.test/api/branches', { headers: { Cookie: `${sid2}; ${sc2}` } }), { env, db, sites });
+  assert.equal(getRev.status, 401);
 });
