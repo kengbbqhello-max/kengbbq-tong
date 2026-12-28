@@ -18,6 +18,7 @@ before(async () => {
   pg = new PGlite({ extensions: { citext, pgcrypto }, parsers: pgliteParsers });
   await pg.exec('create schema extensions; set search_path = public, extensions;');
   await pg.exec(readFileSync(new URL('../supabase/01-tao-bang-hub.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../supabase/09-ma-pin.sql', import.meta.url), 'utf8'));
   await pg.query("insert into hub_users (username, name, pass) values ('tong', 'Admin tổng', extensions.crypt('matkhau1', extensions.gen_salt('bf', 4)))");
   db = wrapPglite(pg);
 });

@@ -69,3 +69,7 @@ Bảng trong `tables` có thể kèm `wide: true` (chiếm cả hàng, dùng cho
 - Lời khuyên là quy tắc cố định trong `insight.js` (không phải AI), gắn vào từng chỉ số, bảng và cảnh báo. Dùng chung cho bản local (`server.js`) và cloud (`src/cloud/hub.js`).
 - Số thô lấy từ `insights` của TÀI CHÍNH (kỳ này và kỳ trước) và bảng "Món xuất dùng" của KIỂM KHO CN. Hạn chế: kỳ trước chưa có giá vốn (KIỂM KHO CN chỉ trả N ngày gần nhất), Kho Tổng không có doanh thu kỳ trước, "bán ra" chỉ là ước tính từ xuất dùng.
 - Deploy cần cả: hub (code + SQL 03), TÀI CHÍNH (report.js, cả `src/cloud/report.js`), KIỂM KHO CN (`summary.js`, `src/cloud/summary.js`).
+
+## v10.5: Mã PIN ở hub tổng (2026-12-28)
+- PIN riêng cho từng trang con (bắt khi mở trang) và một PIN chung (sửa tài khoản, sao lưu, đặt/đổi PIN). Chỉ `tong` đặt được; mở khóa 15 phút; sai 5 lần khóa 15 phút; quản lý chi nhánh không bị hỏi.
+- Chạy `supabase/09-ma-pin.sql` trước khi deploy. Quên PIN chung: `delete from public.hub_pin;`. Không chặn đăng nhập thẳng ở trang con; bản `server.js` không có PIN.

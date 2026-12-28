@@ -12,6 +12,7 @@ import { handle } from './src/cloud/hub.js';
 const pg = new PGlite({ extensions: { citext, pgcrypto }, parsers: pgliteParsers });
 await pg.exec('create schema extensions; set search_path = public, extensions;');
 await pg.exec(readFileSync('supabase/01-tao-bang-hub.sql', 'utf8'));
+await pg.exec(readFileSync('supabase/09-ma-pin.sql', 'utf8'));
 const h = `extensions.crypt('demo1234', extensions.gen_salt('bf', 4))`;
 await pg.exec(`insert into hub_users (username, name, pass) values ('tong', 'Admin tổng', ${h});
   insert into hub_users (username, name, pass, kind, branch_id) values ('ql1', 'Phạm Quản Lý Q1', ${h}, 'manager', 1), ('ql2', 'Hoàng Quản Lý Q3', ${h}, 'manager', 2);

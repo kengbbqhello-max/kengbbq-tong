@@ -20,6 +20,7 @@ before(async () => {
   pg = new PGlite({ extensions: { citext, pgcrypto }, parsers: pgliteParsers });
   await pg.exec('create schema extensions; set search_path = public, extensions;');
   await pg.exec(readFileSync(new URL('../supabase/01-tao-bang-hub.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../supabase/09-ma-pin.sql', import.meta.url), 'utf8'));
   await pg.query("insert into hub_users (username, name, pass) values ('tong', 'Admin tổng', extensions.crypt('matkhau1', extensions.gen_salt('bf', 4)))");
   db = wrapPglite(pg); calls = []; reply = { status: 200, body: { ok: true } }; cookie = '';
   globalThis.fetch = async (u, init) => { calls.push({ url: String(u), secret: init?.headers?.['X-Sync-Secret'], body: init?.body ? JSON.parse(init.body) : null }); return Response.json(reply.body, { status: reply.status }); };
@@ -277,4 +278,31 @@ test('mục tiêu Dashboard: SQL 03, lưu riêng từng chi nhánh, trống = m�
   t = (await call('GET', '/api/targets', null, ck)).data; assert.deepEqual(t.branches.find(b => b.id === bid).values, { rev_day: 5000000 });
   assert.equal((await call('POST', '/api/targets', { branch_id: bid, values: { food_max: 500 } }, ck)).status, 400);
   assert.equal((await call('POST', '/api/targets', { branch_id: 9999, values: { food_max: 30 } }, ck)).status, 400);
+});
+
+test('mã PIN: chặn vào trang con và sửa tài khoản tới khi mở khóa; sai 5 lần thì khóa', async () => {
+  await pg.query("update hub_users set totp = '', pass = extensions.crypt('matkhau1', extensions.gen_salt('bf', 4)) where username = 'tong'");
+  cookie = ''; assert.equal((await call('POST', '/api/login', { username: 'tong', password: 'matkhau1' })).status, 200);
+  const sso = () => call('POST', '/api/sso', { site: 'kiemkho' });
+  assert.equal((await sso()).status, 200); // chưa đặt PIN thì như cũ
+  const set = b => call('POST', '/api/pin', b), open = b => call('POST', '/api/pin/unlock', b);
+  assert.equal((await set({ scope: 'kiemkho', pin: '222222' })).status, 400); // phải có PIN chung trước
+  assert.equal((await set({ pin: '12ab' })).status, 400);
+  assert.equal((await set({ pin: '123456' })).status, 200);
+  assert.equal((await set({ scope: 'kiemkho', pin: '222222' })).status, 403); // thiếu PIN chung
+  assert.equal((await set({ scope: 'kiemkho', old: '123456', pin: '222222' })).status, 200);
+  assert.equal((await set({ scope: 'nhansu', old: '123456', pin: '333333' })).status, 200);
+  for (const p of ['/api/accounts', '/api/managers', '/api/owners', '/api/backup']) assert.equal((await call('POST', p, {})).status, 423, p);
+  assert.equal((await sso()).data.need_pin, 'kiemkho');
+  assert.equal((await open({ scope: 'kiemkho', pin: '123456' })).status, 403); // PIN chung không mở trang
+  assert.equal((await open({ scope: 'kiemkho', pin: '222222' })).status, 200);
+  assert.equal((await sso()).status, 200);
+  assert.equal((await call('POST', '/api/sso', { site: 'nhansu' })).status, 423); // mở trang này không mở trang khác
+  assert.equal((await call('POST', '/api/accounts', {})).status, 423);
+  assert.equal((await call('POST', '/api/sso', { site: 'kho' })).status, 200); // trang chưa đặt PIN
+  await pg.query("update hub_sessions set unlocked = '{}'");
+  for (let i = 0; i < 5; i++) assert.equal((await open({ scope: 'kiemkho', pin: '000000' })).status, 403);
+  assert.equal((await open({ scope: 'kiemkho', pin: '222222' })).status, 429);
+  assert.equal((await open({ scope: 'nhansu', pin: '333333' })).status, 200); // khóa theo từng PIN
+  assert.equal((await sso()).status, 423);
 });

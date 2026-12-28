@@ -15,6 +15,7 @@ const USERNAME = /^[a-z0-9._-]{3,30}$/;
 const HASH = "extensions.crypt(?, extensions.gen_salt('bf', 10))"; // băm trong Postgres: Worker gói Free chỉ có 10ms CPU
 const fails = new Map(); // shortcut: đếm đăng nhập sai trong RAM từng isolate Cloudflare, mất khi bị thu hồi; muốn chặt hơn thì bật Rate limiting của Cloudflare
 
+const PIN_MS = 15 * 60_000, PIN_TRIES = 5; // mở khóa 15 phút; sai 5 lần khóa 15 phút
 const dbCache = new Map();
 export async function handle(request, { env, db, assets, sites = SITES, waitUntil }) {
   const url = new URL(request.url), P = url.pathname, M = request.method, syncSecret = env.SYNC_SECRET || '', sessionSecret = env.SESSION_SECRET || syncSecret, demo = env.DEMO === '1';
@@ -109,6 +110,16 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
     return uid;
   }
 
+  // Đếm lần thử ngay trong câu update (khóa dòng) nên bắn nhiều yêu cầu cùng lúc cũng không dò vượt được 5 lần
+  async function checkPin(scope, pin) {
+    const now = Date.now();
+    const r = await db.get('update hub_pin set fails = case when fails >= ? then 1 else fails + 1 end, locked_until = case when fails = ? then ?::bigint else 0 end where id = ? and locked_until <= ? returning (hash = extensions.crypt(?, hash)) as ok', PIN_TRIES, PIN_TRIES - 1, now + PIN_MS, scope, now, String(pin ?? ''));
+    if (!r) throw bad('Nhập sai mã PIN quá nhiều lần, thử lại sau 15 phút', 429);
+    if (!r.ok) throw bad('Mã PIN không đúng', 403);
+    await db.run('update hub_pin set fails = 0, locked_until = 0 where id = ?', scope);
+  }
+  const hasPin = async scope => !!await db.get('select 1 as x from hub_pin where id = ?', scope);
+
   try {
     let body = {};
     if (M === 'POST') {
@@ -141,7 +152,7 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
       }
       return json(200, { ok: true }, {}, [`sid_hub=; HttpOnly; Path=/; Max-Age=0${secure}`, cookieStr('sc_hub', '', { maxAge: 0, secure: isSecure })]);
     }
-    const forceDb = (M !== 'GET' && M !== 'HEAD') || P === '/api/me' || P === '/api/session' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P.startsWith('/api/totp/');
+    const forceDb = (M !== 'GET' && M !== 'HEAD') || P === '/api/me' || P === '/api/session' || P === '/api/sso' || P === '/api/password' || P === '/api/backup' || P === '/api/pin' || P.startsWith('/api/totp/') || P.startsWith('/api/pin/');
     const respCookies = [];
     let userRow = null;
     if (cookie && !forceDb && sessionSecret && scCookie) {
@@ -171,10 +182,32 @@ export async function handle(request, { env, db, assets, sites = SITES, waitUnti
     const meSites = () => sites.filter(s => !mgr || granted.includes(s.id)).map(({ sync_url, summary_url, ...s }) => ({ ...s, can_sync: !!sync_url }));
     if (P === '/api/session' && M === 'GET') return okJson(200, { authenticated: true, user, sites: meSites() });
     if (P === '/api/me' && M === 'GET') return okJson(200, { user, sites: meSites() });
+    // Tài khoản cấp tổng: mở trang nào phải mở khóa PIN của trang đó; sửa tài khoản và sao lưu dùng PIN chung '*' (quản lý chi nhánh không bị hỏi)
+    if (!mgr && M === 'POST' && ['/api/sso', '/api/accounts', '/api/managers', '/api/owners', '/api/backup'].includes(P)) {
+      const scope = P === '/api/sso' ? String(body.site ?? '') : '*';
+      const g = await db.get('select coalesce((s.unlocked ->> p.id)::bigint, 0) > ? as open from hub_pin p left join hub_sessions s on s.token = ? where p.id = ?', Date.now(), cookie, scope);
+      if (g && !g.open) return okJson(423, { error: 'Cần nhập mã PIN', need_pin: scope });
+    }
     if (P === '/api/sso' && M === 'POST') {
       const s = sites.find(x => x.id === body.site && (!mgr || granted.includes(x.id))); if (!s) throw bad('Không tìm thấy trang này', 404);
       if (!syncSecret) throw bad('Chưa cài khóa bí mật SYNC_SECRET cho trang tổng', 503);
       return okJson(200, { url: s.url.replace(/\/$/, '') + '/sso?code=' + encodeURIComponent(await signSso(syncSecret, s.id, mgr ? user.username : '')) });
+    }
+    if (P === '/api/pin' && M === 'GET') return okJson(200, { set: (await db.all('select id from hub_pin')).map(r => r.id) });
+    if (P === '/api/pin' && M === 'POST') { // chỉ tong gốc đặt/đổi; đã có PIN chung thì mọi lần đặt/đổi đều phải nhập PIN chung
+      if (user.username !== 'tong') throw bad('Chỉ tài khoản tong gốc đặt được mã PIN', 403);
+      const scope = String(body.scope || '*'), pin = String(body.pin ?? '');
+      if (scope !== '*' && !sites.some(s => s.id === scope)) throw bad('Không tìm thấy trang này', 404);
+      if (!/^\d{6}$/.test(pin)) throw bad('Mã PIN phải gồm đúng 6 chữ số');
+      if (await hasPin('*')) await checkPin('*', body.old);
+      else if (scope !== '*') throw bad('Hãy đặt PIN chung trước, nếu không người khác tạo tài khoản mới để đi vòng được');
+      await db.run(`insert into hub_pin (id, hash) values (?, ${HASH}) on conflict (id) do update set hash = excluded.hash, fails = 0, locked_until = 0`, scope, pin);
+      await db.run('update hub_sessions set unlocked = unlocked - ?::text', scope); return okJson(200, { ok: true });
+    }
+    if (P === '/api/pin/unlock' && M === 'POST') {
+      const scope = String(body.scope || '*'); if (!await hasPin(scope)) throw bad('Chưa đặt mã PIN này');
+      await checkPin(scope, body.pin);
+      await db.run('update hub_sessions set unlocked = unlocked || jsonb_build_object(?::text, ?::bigint) where token = ?', scope, Date.now() + PIN_MS, cookie); return okJson(200, { ok: true });
     }
     if (P === '/api/totp/setup' && M === 'POST') { const k = newSecret(); await db.run('update hub_users set totp_new = ? where id = ?', k, user.id); return okJson(200, { secret: k, uri: otpUri(k, user.username) }); }
     if (P === '/api/totp/enable' && M === 'POST') {

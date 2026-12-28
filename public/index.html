@@ -84,7 +84,7 @@ const swrPrefetch = p => {
   const req = api(p).then(d => { swrWrite(k, d); return d; }).catch(() => null).finally(() => swrInflight.delete(k));
   swrInflight.set(k, req);
 };
-const api = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); const d = await r.json().catch(() => ({})); if (!r.ok) { if (r.status === 401) clearAllClientCache(); throw Object.assign(new Error(d.error || 'Có lỗi xảy ra'), { status: r.status, hint: d.hint, need_otp: d.need_otp }); } if (body) clearSwrCache(); return d; };
+const api = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); const d = await r.json().catch(() => ({})); if (d.need_pin) { await askPin(d.need_pin); return api(path, body); } if (!r.ok) { if (r.status === 401) clearAllClientCache(); throw Object.assign(new Error(d.error || 'Có lỗi xảy ra'), { status: r.status, hint: d.hint, need_otp: d.need_otp }); } if (body) clearSwrCache(); return d; };
 const safe = fn => {
   let busy = false;
   return async function (...a) {
@@ -111,6 +111,17 @@ const safe = fn => {
   };
 };
 function modal(html) { const d = document.createElement('dialog'); d.className = 'dlg-sm'; d.innerHTML = html; d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.close(); }); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d; }
+
+// Máy chủ trả need_pin thì hỏi PIN rồi api() tự gửi lại yêu cầu vừa bấm
+const pinName = id => id === '*' ? 'PIN chung' : me.sites.find(s => s.id === id)?.name || id;
+function askPin(scope) {
+  return new Promise((resolve, reject) => {
+    const d = modal('<h2>Nhập mã PIN</h2><p class="muted" style="margin-top:-6px">' + esc(pinName(scope)) + '</p><form id="pf"><p><label>Mã PIN 6 số</label><input id="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="off" required autofocus></p><div class="row"><button type="button" data-close>Hủy</button><button class="primary">Mở khóa</button></div></form>');
+    let ok = false;
+    d.addEventListener('close', () => ok ? resolve() : reject(new Error('Chưa nhập mã PIN')));
+    $('#pf', d).onsubmit = safe(async e => { e.preventDefault(); await api('/api/pin/unlock', { scope, pin: $('#pin', d).value }); ok = true; d.close(); });
+  });
+}
 
 let me, shellMounted = false, routeSeq = 0;
 function mountShell() {
@@ -183,7 +194,7 @@ document.addEventListener('click', safe(async e => {
   e.preventDefault(); location.href = (await api('/api/sso', { site: a.dataset.sso })).url;
 }));
 function security() {
-  const d = modal(`<h2>Bảo mật tài khoản</h2><div id="sb"></div><hr><h3>Đổi mật khẩu</h3><p><label>Mật khẩu hiện tại</label><input id="op" type="password" autocomplete="current-password"></p><p><label>Mật khẩu mới (tối thiểu 8 ký tự)</label><input id="np" type="password" autocomplete="new-password"></p><p><label>Nhập lại mật khẩu mới</label><input id="np2" type="password" autocomplete="new-password"></p><button class="primary" id="chpw">Đổi mật khẩu</button><div class="row"><button type="button" data-close>Đóng</button></div>`), box = $('#sb', d);
+  const d = modal(`<h2>Bảo mật tài khoản</h2><div id="sb"></div><div id="pinbox"></div><hr><h3>Đổi mật khẩu</h3><p><label>Mật khẩu hiện tại</label><input id="op" type="password" autocomplete="current-password"></p><p><label>Mật khẩu mới (tối thiểu 8 ký tự)</label><input id="np" type="password" autocomplete="new-password"></p><p><label>Nhập lại mật khẩu mới</label><input id="np2" type="password" autocomplete="new-password"></p><button class="primary" id="chpw">Đổi mật khẩu</button><div class="row"><button type="button" data-close>Đóng</button></div>`), box = $('#sb', d);
   $('#chpw', d).onclick = safe(async () => { if ($('#np', d).value !== $('#np2', d).value) throw new Error('Hai lần nhập mật khẩu mới chưa giống nhau'); await api('/api/password', { old: $('#op', d).value, password: $('#np', d).value }); toast('Đã đổi mật khẩu. Các máy khác đang đăng nhập sẽ bị đăng xuất'); d.close(); });
   const off = () => { box.innerHTML = `<p class="muted">Xác thực 2 bước đang <b>tắt</b>. Bật lên thì ngoài mật khẩu còn cần mã 6 số từ app Authenticator (Google Authenticator, Authy...) trên điện thoại. Nên bật vì tài khoản này vào được tất cả trang.</p><button class="primary" id="on">Bật xác thực 2 bước</button>`;
     $('#on', d).onclick = safe(async () => { const k = await api('/api/totp/setup', {}); box.innerHTML = `<p>1. Trong app Authenticator chọn <b>Thêm tài khoản → Nhập khóa thiết lập</b>, gõ khóa này:</p><p><code style="font-size:1.05rem;word-break:break-all;user-select:all">${esc(k.secret)}</code></p><p class="muted">Loại khóa: theo thời gian. Hoặc mở <a href="${esc(k.uri)}">liên kết này</a> nếu điện thoại hỗ trợ.</p><p>2. Nhập mã 6 số app đang hiện:</p><p><input id="c" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></p><button class="primary" id="ok">Xác nhận và bật</button>`;
@@ -191,6 +202,12 @@ function security() {
   const on = () => { box.innerHTML = `<p class="muted">Xác thực 2 bước đang <b>bật</b>. Tắt cần mật khẩu và mã 6 số hiện tại.</p><p><label>Mật khẩu</label><input id="pw" type="password" autocomplete="current-password"></p><p><label>Mã 6 số</label><input id="c" inputmode="numeric" maxlength="6"></p><button id="offb">Tắt xác thực 2 bước</button>`;
     $('#offb', d).onclick = safe(async () => { await api('/api/totp/disable', { password: $('#pw', d).value, code: $('#c', d).value }); toast('Đã tắt xác thực 2 bước'); d.close(); start(); }); };
   me.user.otp ? on() : off();
+  if (me.user.username === 'tong') safe(async () => {
+    const { set } = await api('/api/pin'), main = set.includes('*'), pin = (id, label) => `<p><label>${label}</label><input id="${id}" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></p>`;
+    const opts = ['*', ...me.sites.map(s => s.id)].map(id => `<option value="${esc(id)}">${esc(pinName(id))} (${set.includes(id) ? 'đã đặt' : 'chưa đặt'})</option>`).join('');
+    $('#pinbox', d).innerHTML = `<hr><h3>Mã PIN</h3><p class="muted">Mỗi trang con một PIN riêng. PIN chung dùng khi sửa tài khoản, sao lưu và đổi các PIN. Đặt PIN chung trước. Mở khóa giữ 15 phút.</p><p><label>Đặt PIN cho</label><select id="ps">${opts}</select></p>${main ? pin('po', 'PIN chung hiện tại') : ''}${pin('pn', 'PIN mới (6 số)')}${pin('pn2', 'Nhập lại PIN mới')}<button id="setpin">Lưu mã PIN</button>`;
+    $('#setpin', d).onclick = safe(async () => { if ($('#pn', d).value !== $('#pn2', d).value) throw new Error('Hai lần nhập PIN chưa giống nhau'); await api('/api/pin', { scope: $('#ps', d).value, old: $('#po', d)?.value, pin: $('#pn', d).value }); toast('Đã lưu mã PIN'); d.close(); });
+  })();
 }
 
 async function pageSites() {
