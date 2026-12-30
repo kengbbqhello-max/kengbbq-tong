@@ -169,6 +169,7 @@ export function buildAll() {
 
   // Root Cloudflare Pages files
   writeFileSync(join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
+  writeFileSync(join(DIST, '_redirects'), '/ /tong/ 302\n', 'utf8');
   writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
     version: 1,
     include: [
@@ -195,10 +196,13 @@ export function buildAll() {
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 /nhansu/*
+  ! Permissions-Policy
   Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=()
 /nv/*
+  ! Permissions-Policy
   Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=()
 /tong-kho/*
+  ! Permissions-Policy
   Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=()
 /*/assets/*
   Cache-Control: public, max-age=31536000, immutable
