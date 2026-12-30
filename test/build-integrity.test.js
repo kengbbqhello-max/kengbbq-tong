@@ -93,8 +93,11 @@ test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kh
     assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
   }
   const redirects = readFileSync(join(DIST, '_redirects'), 'utf8');
-  for (const rule of ['/tong/dashboard /tong/dashboard.html 200', '/tong/* /tong/index.html 200', '/tc/* /tc/index.html 200', '/kk/* /kk/index.html 200', '/kh/* /kh/index.html 200', '/nhansu/* /nhansu/index.html 200', '/nv/* /nv/index.html 200']) {
+  for (const rule of ['/tong/dashboard /_spa/tong-dash/ 200', '/tong/* /_spa/tong/ 200', '/tc/* /_spa/tc/ 200', '/kk/* /_spa/kk/ 200', '/kh/* /_spa/kh/ 200', '/nhansu/* /_spa/nhansu/ 200', '/nv/* /_spa/nv/ 200']) {
     assert.ok(redirects.includes(rule), `Thiếu SPA fallback rule: ${rule}`);
+  }
+  for (const sd of ['tong', 'tong-dash', 'tc', 'kk', 'kh', 'nhansu', 'nv']) {
+    assert.ok(existsSync(join(DIST, '_spa', sd, 'index.html')), `Thiếu dist/_spa/${sd}/index.html`);
   }
   const dashManifest = JSON.parse(readFileSync(join(DIST, 'tong/manifest-dashboard.webmanifest'), 'utf8'));
   assert.equal(dashManifest.start_url, '/tong/dashboard', 'Dashboard manifest không được chứa #');

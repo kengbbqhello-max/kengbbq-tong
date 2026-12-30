@@ -238,16 +238,26 @@ export function buildAll() {
     if (f.startsWith('plus-jakarta-sans-')) cpSync(join(srcFonts, f), join(sharedFontsOut, f));
   }
 
+  // Tạo shell dự phòng ngoài prefix để Cloudflare Pages _redirects không bị loop khi rewrite Clean URL (0 Worker, 100% CDN)
+  const spaDir = join(DIST, '_spa');
+  for (const spa of ['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv']) {
+    const targetDir = join(spaDir, spa);
+    mkdirSync(targetDir, { recursive: true });
+    cpSync(join(DIST, spa, 'index.html'), join(targetDir, 'index.html'));
+  }
+  mkdirSync(join(spaDir, 'tong-dash'), { recursive: true });
+  cpSync(join(DIST, 'tong', 'dashboard.html'), join(spaDir, 'tong-dash', 'index.html'));
+
   // Root Cloudflare Pages files
   writeFileSync(join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
   writeFileSync(join(DIST, '_redirects'), `/ /tong/ 302
-/tong/dashboard /tong/dashboard.html 200
-/tong/* /tong/index.html 200
-/tc/* /tc/index.html 200
-/kk/* /kk/index.html 200
-/kh/* /kh/index.html 200
-/nhansu/* /nhansu/index.html 200
-/nv/* /nv/index.html 200
+/tong/dashboard /_spa/tong-dash/ 200
+/tong/* /_spa/tong/ 200
+/tc/* /_spa/tc/ 200
+/kk/* /_spa/kk/ 200
+/kh/* /_spa/kh/ 200
+/nhansu/* /_spa/nhansu/ 200
+/nv/* /_spa/nv/ 200
 `, 'utf8');
   writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
     version: 1,
