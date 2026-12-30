@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { edgeCacheJson } from '../src/cloud/pg.js';
+import { createApp } from '../src/cloud/app.js';
+import { createCloudApp } from './cloud-env.js';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+test('P1-3 & Cụm 3: tongQuan dùng swrGet trên sessionStorage (không còn TDZ hoặc lưu SWR vào localStorage)', () => {
+  const src = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  assert.ok(src.includes("swrGet('/api/dashboard?days='"), 'tongQuan phải dùng swrGet');
+  assert.ok(!src.includes('localStorage.getItem(swrKey)'), 'không còn lưu SWR vào localStorage');
+});
+
+test('P1-5: edgeCacheJson & khachhang không cache payload lỗi (cả lạnh và SWR nền)', async () => {
+  const store = new Map();
+  let puts = 0;
+  const prevCaches = globalThis.caches;
+  globalThis.caches = {
+    async open() {
+      return {
+        async match(req) { const v = store.get(req.url); return v ? v.clone() : undefined; },
+        async put(req, res) { puts++; store.set(req.url, res.clone()); },
+      };
+    },
+  };
+  try {
+    const wait = [];
+    const waitUntil = p => wait.push(Promise.resolve(p));
+    const req = new Request('https://kh.test/api/dashboard');
+
+    // 1. Cold miss trả về payload lỗi -> không gọi cache.put
+    const errRes = await edgeCacheJson(req, waitUntil, 'k-err', 1800, async () => ({ rows: [], error: 'HTTP 502' }), {
+      swrMs: 120_000, shouldCache: x => !!x && !x.error,
+    });
+    await Promise.all(wait.splice(0));
+    assert.equal(errRes.error, 'HTTP 502');
+    assert.equal(puts, 0, 'lỗi lạnh không được ghi cache.put');
+
+    // 2. Cold miss thành công -> cache.put 1 lần
+    const okRes = await edgeCacheJson(req, waitUntil, 'k-ok', 1800, async () => ({ rows: [1, 2], error: '' }), {
+      swrMs: 1, shouldCache: x => !!x && !x.error,
+    });
+    await Promise.all(wait.splice(0));
+    assert.equal(okRes.rows.length, 2);
+    assert.equal(puts, 1);
+
+    // 3. Chờ > 1ms để kích SWR nền, loader mới bị lỗi -> KHÔNG ghi đè bản khỏe trong cache!
+    await new Promise(r => setTimeout(r, 10));
+    const swrHit = await edgeCacheJson(req, waitUntil, 'k-ok', 1800, async () => ({ rows: [], error: 'timeout' }), {
+      swrMs: 1, shouldCache: x => !!x && !x.error,
+    });
+    await Promise.all(wait.splice(0));
+    assert.equal(swrHit.rows.length, 2);
+    assert.equal(puts, 1, 'SWR nền bị lỗi không được ghi đè cache khỏe');
+
+    // 4. kh:sum khi nvUrl lỗi không ghi Edge Cache
+    const { db, rawDb } = await createCloudApp({ syncSecret: 'sec' });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => { throw new Error('down'); };
+    try {
+      const app = createApp({ syncSecret: 'sec', nvUrl: 'https://nv.invalid', sheetText: async () => 'h\n' });
+      const beforePuts = puts;
+      const r = await app.handle(new Request('https://kh.test/internal/summary?days=7', { headers: { 'X-Sync-Secret': 'sec' } }), { db: rawDb, waitUntil });
+      await Promise.all(wait.splice(0));
+      assert.equal(r.status, 200);
+      assert.equal(puts, beforePuts, 'kh:sum có cảnh báo Chưa đọc được không được ghi Edge Cache');
+    } finally {
+      globalThis.fetch = prevFetch;
+      await db.close();
+    }
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
+
+test('Đợt 2B: Direct PG đọc nv_cust_feedback khớp 1-1 với /internal/khach (0 gọi HTTP) và fallback HTTP khi 42P01', async () => {
+  const { db, pg, rawDb } = await createCloudApp({ syncSecret: 'sec', sheetText: async () => 'h\n' });
+  const prevFetch = globalThis.fetch;
+  try {
+    // Seed 2 chi nhánh trong kh_branches
+    await pg.exec(`
+      insert into kh_branches (id, name, active) values (1, 'Kẻng Hoà Hưng', 1), (2, 'Kẻng Xô Viết', 1);
+    `);
+    const appDirect = createApp({ syncSecret: 'sec', nvUrl: 'https://nv.test', sheetText: async () => 'h\n', directPg: true });
+    // 1. Khi bảng nv_cust_feedback CHƯA tồn tại (42P01) -> phải tự fallback HTTP
+    let httpCalls = 0;
+    const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+    globalThis.fetch = async url => {
+      httpCalls++;
+      assert.ok(String(url).includes('/internal/khach'));
+      return Response.json({ feedback: [{ id: 99, date: today, kind: 'Khen', category: 'Phục vụ', content: 'Rất ngon', solution: '', thanked: true, author: 'NV A', mine: false, branch_id: 1 }] });
+    };
+    const rFallback = await appDirect.handle(new Request('https://kh.test/internal/summary?days=7', { headers: { 'X-Sync-Secret': 'sec' } }), { db: rawDb });
+    assert.equal(rFallback.status, 200);
+    assert.equal(httpCalls, 1, 'phải fallback HTTP khi gặp 42P01');
+
+    // 2. Tạo bảng nv_users & nv_cust_feedback y hệt schema Nhân Sự thật
+    await pg.exec(`
+      create table nv_users (id integer generated by default as identity primary key, username text unique not null, name text not null, role text not null default 'nhanvien', pass text not null default '', created_at text not null default '');
+      create table nv_cust_feedback (id integer generated by default as identity primary key, branch_id integer not null, date text not null, kind text not null, category text not null, content text not null, solution text not null default '', thanked integer not null default 0, created_by integer, created_at text not null);
+      insert into nv_users (id, username, name) values (10, 'nv1', 'Nguyễn Văn An');
+      insert into nv_cust_feedback (id, branch_id, date, kind, category, content, solution, thanked, created_by, created_at) values
+        (1, 1, '${today}', 'Chê', 'Món ăn', 'Lên món hơi chậm', 'Tặng nước', 0, 10, '${today}T10:00:00Z'),
+        (2, 2, '${today}', 'Khen', 'Phục vụ', 'Nhân viên vui vẻ', '', 1, null, '${today}T11:00:00Z');
+    `);
+    httpCalls = 0;
+    globalThis.fetch = async () => { httpCalls++; throw new Error('không được gọi HTTP khi directPg có bảng'); };
+
+    // Đăng nhập admin để gọi /api/feedback
+    const login = await appDirect.handle(new Request('https://kh.test/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'demo1234' }),
+    }), { db: rawDb });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const fbRes = await appDirect.handle(new Request(`https://kh.test/api/feedback?from=${today}&to=${today}`, { headers: { Cookie: cookie } }), { db: rawDb });
+    assert.equal(fbRes.status, 200);
+    assert.equal(httpCalls, 0, 'directPg phải đọc thẳng Postgres, 0 gọi HTTP');
+    const fbData = await fbRes.json();
+    assert.equal(fbData.error, '');
+    assert.equal(fbData.list.length, 2);
+    assert.deepEqual(fbData.list[0], {
+      id: 2, date: today, kind: 'Khen', category: 'Phục vụ', content: 'Nhân viên vui vẻ', solution: '', thanked: true, author: '', mine: false, branch_id: 2, branch: 'Kẻng Xô Viết',
+    });
+    assert.deepEqual(fbData.list[1], {
+      id: 1, date: today, kind: 'Chê', category: 'Món ăn', content: 'Lên món hơi chậm', solution: 'Tặng nước', thanked: false, author: 'Nguyễn Văn An', mine: false, branch_id: 1, branch: 'Kẻng Hoà Hưng',
+    });
+  } finally {
+    globalThis.fetch = prevFetch;
+    await db.close();
+  }
+});
+
+test('mobile topbar có .top-act gồm nút Đổi mật khẩu khi noMore + Đăng xuất và sửa hover', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const style = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.match(app, /<div class="top-act">\$\{noMore \? `<button class="icon-btn" data-pw[^>]*>\$\{ic\('key'\)\}<\/button>` : ''\}<button class="icon-btn" data-logout/);
+  assert.match(style, /\.topbar \.top-act\s*\{/);
+  assert.match(style, /\.topbar \.icon-btn:hover\s*\{/);
+  assert.match(style, /\.tabbar button:not\(\.on\):hover\s*\{/);
+});

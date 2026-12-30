@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tài khoản · TỔNG KHO</title>
+<meta name="description" content="Hệ thống quản trị tổng kho, bán hàng, đơn hàng và tồn kho nội bộ Kẻng BBQ.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/logo.png"><!--pwa--><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Kho Tổng"><!--/pwa-->
+<link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" crossorigin>
+<link rel="modulepreload" href="/app.js"><link rel="modulepreload" href="/icons.js">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <div class="page-head"><h1>Tài khoản</h1>
+    <div class="tabs" role="tablist"><button class="on" data-tab="staff" role="tab">Nhân sự</button><button data-tab="khach" role="tab">Khách hàng đặt hàng</button><button data-tab="data" role="tab">Dữ liệu</button></div></div>
+
+  <section id="staff">
+    <form class="card row" id="fStaff">
+      <div><label for="un">Tên đăng nhập</label><input id="un" required maxlength="50" pattern="[a-zA-Z0-9_.]+" title="Chữ không dấu, số, dấu chấm, gạch dưới"></div>
+      <div><label for="fn">Họ tên</label><input id="fn" required maxlength="100"></div>
+      <div><label for="pw">Mật khẩu (≥ 6 ký tự)</label><input id="pw" type="password" required minlength="6" autocomplete="new-password"></div>
+      <div><label for="role">Vai trò</label><select id="role"><option value="nhan_vien">Nhân viên</option><option value="kho">Quản lý kho</option><option value="admin">Admin</option></select></div>
+      <div style="flex:0 0 auto"><button class="primary">+ Thêm nhân sự</button></div>
+    </form>
+    <div class="card" style="overflow-x:auto">
+      <table><thead><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr></thead><tbody id="staffList"></tbody></table>
+      <p class="muted">Nhân viên: bán tại quầy, xử lý đơn. Quản lý kho: sản phẩm, giá, nhập kho, báo hủy, kiểm kho, in tem. Admin: toàn quyền, xem Dashboard.</p>
+    </div>
+  </section>
+
+  <section id="khach" hidden>
+    <form class="card" id="fKhach">
+      <h2>Tạo tài khoản khách đặt hàng</h2>
+      <div class="row">
+        <div><label for="kun">Tên đăng nhập</label><input id="kun" required maxlength="50" pattern="[a-zA-Z0-9_.]+" title="Chữ không dấu, số, dấu chấm, gạch dưới"></div>
+        <div><label for="kpw">Mật khẩu (≥ 6 ký tự)</label><input id="kpw" type="password" required minlength="6" autocomplete="new-password"></div>
+        <div><label for="kfn">Tên khách / cửa hàng nhận</label><input id="kfn" required maxlength="100" placeholder="VD: Kẻng BBQ Thủ Đức"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div><label for="kph">Số điện thoại nhận hàng</label><input id="kph" type="tel" maxlength="20"></div>
+        <div style="flex:2"><label for="kad">Địa chỉ giao hàng</label><input id="kad" maxlength="300"></div>
+        <div style="flex:0 0 auto"><button class="primary">+ Tạo tài khoản khách</button></div>
+      </div>
+      <p class="muted">Thông tin giao hàng chỉ cần nhập một lần (ở đây, hoặc khách tự nhập ở lần đặt đầu tiên). Khách đăng nhập ở <b>web đặt hàng riêng</b> (<a href="/qr-cua-hang">xem địa chỉ / mã QR</a>), không vào được trang quản trị này. Đăng nhập một lần có ghi nhớ là dùng được cả năm.</p>
+    </form>
+    <div class="card" style="overflow-x:auto">
+      <table><thead><tr><th>Tên đăng nhập</th><th>Khách / cửa hàng</th><th>SĐT · Địa chỉ</th><th>Trạng thái</th><th></th></tr></thead><tbody id="khachList"></tbody></table>
+    </div>
+  </section>
+  <section id="data" hidden>
+    <div class="card">
+      <h2>💾 Sao lưu dữ liệu</h2>
+      <p class="muted">Tải toàn bộ dữ liệu (sản phẩm, khách, đơn hàng, kho, công nợ…) về máy thành một file. Không gồm mật khẩu. Nên tải định kỳ và <b>trước khi dọn dữ liệu</b>.</p>
+      <button class="primary" id="backupBtn">⬇️ Tải bản sao lưu (JSON)</button>
+    </div>
+    <form class="card" id="fCleanup">
+      <h2>🧹 Dọn dữ liệu thử</h2>
+      <p class="muted">Xóa hàng loạt để làm sạch trước khi bán thật. <b>Không hoàn tác được</b> — hãy tải bản sao lưu ở trên trước. Tài khoản nhân sự không bao giờ bị dọn.</p>
+      <label class="check"><input type="checkbox" name="scope" value="giao_dich"> <b>Giao dịch</b>: toàn bộ đơn hàng, đơn nhập, thanh toán, trả hàng, lịch sử kho, lô hàng (tồn kho về 0)</label>
+      <label class="check"><input type="checkbox" name="scope" value="san_pham"> <b>Sản phẩm + phân loại</b> (cần chọn cả "Giao dịch" nếu đã có đơn / nhập kho)</label>
+      <label class="check"><input type="checkbox" name="scope" value="khach"> <b>Khách hàng</b> (cả tài khoản đặt hàng; đơn còn lại giữ tên khách)</label>
+      <label class="check"><input type="checkbox" name="scope" value="ncc"> <b>Nhà cung cấp</b></label>
+      <div class="row" style="margin-top:10px">
+        <div><label for="cleanConfirm">Gõ chữ <b>XOA</b> (viết hoa) để xác nhận</label><input id="cleanConfirm" autocomplete="off" placeholder="XOA"></div>
+        <div style="flex:0 0 auto"><button class="danger" id="cleanBtn" disabled>🧹 Dọn dữ liệu đã chọn</button></div>
+      </div>
+      <p id="cleanResult" class="muted"></p>
+    </form>
+    <div class="card" style="overflow-x:auto">
+      <h2>📜 Nhật ký xóa</h2>
+      <p class="muted">Ai xóa gì, lúc nào (200 lần gần nhất). Bấm "Xem nội dung" để xem lại thông tin đã xóa, dùng khi cần khôi phục bằng tay.</p>
+      <table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Loại</th><th>Nội dung</th><th></th></tr></thead><tbody id="auditList"></tbody></table>
+    </div>
+  </section>
+</main>
+<dialog id="auditDlg"><h2 id="auditTitle"></h2><pre id="auditBody" style="max-height:55vh;overflow:auto;white-space:pre-wrap;font-size:.8rem"></pre><p style="text-align:right"><button type="button" id="auditClose">Đóng</button></p></dialog>
+<script type="module">
+import { $, api, esc, time, toast, safe, initPage, ROLE, enableBulkDelete } from '/app.js';
+const me = await initPage();
+const STAFF_ROLES = { admin: 'Admin', kho: 'Quản lý kho', nhan_vien: 'Nhân viên' };
+let users = [];
+const status = u => u.active ? '<span class="badge ok">Đang hoạt động</span>' : '<span class="badge bad">Đã khóa</span>';
+const actions = u => `${u.id === me.id ? '<span class="muted">(bạn)</span>' : `<button class="sm" data-active="${u.id}" data-v="${u.active ? 0 : 1}">${u.active ? 'Khóa' : 'Mở khóa'}</button>`}
+  <button class="sm" data-pw="${u.id}">Đặt lại mật khẩu</button>`;
+
+const load = safe(async () => {
+  users = await api('/api/users');
+  $('#staffList').innerHTML = users.filter(u => u.role !== 'khach').map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td>
+    <td><select data-role="${u.id}" ${u.id === me.id ? 'disabled' : ''} aria-label="Vai trò">${Object.entries(STAFF_ROLES).map(([k, v]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+    <td>${status(u)}</td><td>${actions(u)}</td></tr>`).join('');
+  $('#khachList').innerHTML = users.filter(u => u.role === 'khach').map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td>
+    <td>${u.phone ? esc(u.phone) : '<span class="muted">chưa có SĐT</span>'}<div class="muted">${esc(u.address) || 'chưa có địa chỉ'}</div></td>
+    <td>${status(u)}${u.has_login ? '' : '<div><span class="badge warn" title="Chưa đăng nhập được web đặt hàng. Bấm Đặt lại mật khẩu">Chưa có mật khẩu</span></div>'}</td><td>${actions(u)} <button class="sm" data-edit="${u.id}">Sửa thông tin</button></td></tr>`).join('')
+    || '<tr><td colspan="5" class="empty">Chưa có tài khoản khách</td></tr>';
+});
+const patch = async (id, body, msg) => { await api('/api/users/' + id, { method: 'PATCH', body }); toast(msg); load(); };
+document.addEventListener('change', safe(async e => { if (e.target.dataset.role) await patch(e.target.dataset.role, { role: e.target.value }, 'Đã đổi vai trò'); }));
+document.querySelector('main').addEventListener('click', safe(async e => {
+  const d = e.target.dataset;
+  if (d.tab) {
+    document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b === e.target));
+    $('#staff').hidden = d.tab !== 'staff'; $('#khach').hidden = d.tab !== 'khach'; $('#data').hidden = d.tab !== 'data';
+    if (d.tab === 'data') loadAudit();
+  }
+  if (d.active) await patch(d.active, { active: d.v === '1' }, d.v === '1' ? 'Đã mở khóa' : 'Đã khóa tài khoản');
+  if (d.pw) { const pw = prompt('Mật khẩu mới (tối thiểu 6 ký tự):'); if (pw) await patch(d.pw, { password: pw }, 'Đã đặt lại mật khẩu'); }
+  if (d.edit) {
+    const u = users.find(x => x.id == d.edit);
+    const full_name = prompt('Tên khách / cửa hàng:', u.full_name); if (full_name === null) return;
+    const phone = prompt('Số điện thoại nhận hàng:', u.phone); if (phone === null) return;
+    const address = prompt('Địa chỉ giao hàng:', u.address); if (address === null) return;
+    await patch(u.id, { full_name, phone, address }, 'Đã cập nhật thông tin khách');
+  }
+}));
+$('#fStaff').onsubmit = safe(async e => {
+  e.preventDefault();
+  await api('/api/users', { method: 'POST', body: { username: $('#un').value, full_name: $('#fn').value, password: $('#pw').value, role: $('#role').value } });
+  $('#fStaff').reset(); toast('Đã thêm nhân sự'); load();
+});
+$('#fKhach').onsubmit = safe(async e => {
+  e.preventDefault();
+  await api('/api/users', { method: 'POST', body: { username: $('#kun').value, password: $('#kpw').value, full_name: $('#kfn').value,
+    phone: $('#kph').value, address: $('#kad').value, role: 'khach' } });
+  $('#fKhach').reset(); toast('Đã tạo tài khoản khách'); load();
+});
+load();
+
+// Xóa từng cái / hàng loạt tài khoản (nhân sự và khách).
+const delHint = 'Không xóa được chính bạn hay admin cuối cùng; người đã lập đơn nhập nên Khóa thay vì xóa; khách còn công nợ không xóa được.';
+const idOfUser = tr => { const el = tr.querySelector('[data-role],[data-edit]'); return el && (el.dataset.role || el.dataset.edit); };
+for (const tb of ['#staffList', '#khachList'])
+  enableBulkDelete({ tbody: tb, idOf: idOfUser, nameOf: tr => tr.cells[1]?.innerText, endpoint: '/api/users/delete', noun: 'tài khoản', me, onDone: load, hint: delHint });
+
+// ---- tab Dữ liệu: sao lưu, dọn dữ liệu thử, nhật ký xóa ----
+const ENT = { products: 'Sản phẩm', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', categories: 'Phân loại', orders: 'Đơn hàng', stock_ins: 'Đơn nhập', users: 'Tài khoản', cleanup: 'Dọn dữ liệu' };
+const loadAudit = safe(async () => {
+  const rows = await api('/api/audit-log');
+  $('#auditList').innerHTML = rows.map(r => `<tr><td>${time(r.created_at)}</td><td>${esc(r.user_name || '—')}</td><td>${esc(ENT[r.entity] || r.entity)}</td><td>${esc(r.label)}</td>
+    <td>${r.has_snapshot ? `<button class="sm" data-audit="${r.id}">Xem nội dung</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có lần xóa nào</td></tr>';
+});
+$('#auditList').onclick = safe(async e => {
+  const id = e.target.dataset.audit; if (!id) return;
+  const r = await api('/api/audit-log/' + id);
+  $('#auditTitle').textContent = `${ENT[r.entity] || r.entity}: ${r.label}`;
+  $('#auditBody').textContent = JSON.stringify(r.snapshot, null, 2);
+  $('#auditDlg').showModal();
+});
+$('#auditClose').onclick = () => $('#auditDlg').close();
+$('#backupBtn').onclick = safe(async () => {
+  const res = await fetch('/api/admin/export');
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Không tải được bản sao lưu');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await res.blob());
+  a.download = `sao-luu-keng-bbq-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href);
+  toast('Đã tải bản sao lưu');
+});
+const syncCleanup = () => { $('#cleanBtn').disabled = !($('#cleanConfirm').value === 'XOA' && document.querySelector('[name=scope]:checked')); };
+$('#fCleanup').addEventListener('input', syncCleanup);
+$('#fCleanup').onsubmit = safe(async e => {
+  e.preventDefault();
+  const scopes = [...document.querySelectorAll('[name=scope]:checked')].map(c => c.value);
+  if (!confirm('Dọn dữ liệu đã chọn? Việc này KHÔNG hoàn tác được.')) return;
+  const r = await api('/api/admin/cleanup', { method: 'POST', body: { scopes, confirm: $('#cleanConfirm').value } });
+  $('#cleanResult').textContent = 'Đã dọn: ' + Object.entries(r.counts).map(([k, v]) => `${k.replaceAll('_', ' ')} ${v}`).join(', ');
+  $('#cleanConfirm').value = ''; document.querySelectorAll('[name=scope]').forEach(c => (c.checked = false)); syncCleanup();
+  toast('Đã dọn dữ liệu'); loadAudit(); load();
+});
+</script>
+</body>
+</html>

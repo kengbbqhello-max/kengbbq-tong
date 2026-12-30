@@ -1,0 +1,26 @@
+{
+  "name": "keng-tong",
+  "version": "10.5.0",
+  "private": true,
+  "description": "KẺNG BBQ TỔNG: cửa vào của chuỗi, đăng nhập rồi chọn trang quản trị (Kho Tổng, QL Nhân Sự, ...).",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo",
+    "test": "node --test test/",
+    "test:cloud": "node --test test/cloud.test.js test/pg-tx.test.js test/build-integrity.test.js test/safe.test.js test/perf-cum2.test.js",
+    "demo:cloud": "node demo-cloud.mjs",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  // Bấm F5 (hoặc menu Run) để chạy. Chọn cấu hình ở ô trên cùng của khung "Run and Debug".
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // BẢN MỚI (cloud) chạy thử trên máy: TỔNG KHO http://localhost:3100, ĐẶT HÀNG http://localhost:3101, mật khẩu demo1234.
+      // Dữ liệu nằm trong bộ nhớ, tắt là mất, không đụng web thật.
+      "name": "Demo bản cloud (TỔNG KHO + ĐẶT HÀNG)",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo.mjs",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "serverReadyAction": { "pattern": "TỔNG KHO\s+→\s+(http://localhost:\d+)", "uriFormat": "%s", "action": "openExternally" }
+    },
+    {
+      "name": "Chạy bài test (bản cloud)",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--test", "test/cloud.test.js", "test/xoa.test.js", "test/thuchi-xuat.test.js", "test/xlsx.test.js"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      // Bản cũ chạy trên máy (Node + SQLite), chỉ để dự phòng.
+      "name": "Bản cũ trên máy (SQLite, dự phòng)",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/server.js",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "serverReadyAction": { "pattern": "Web quản trị \(nhân sự\):\s+(http://\S+)", "uriFormat": "%s", "action": "openExternally" }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "kengbbq-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kẻng BBQ Cloud — 100% code 6 repo GitHub gốc gộp thành 1 Monorepo + 1 Cloudflare Pages Worker (Multi-PWA 8 icon độc lập).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.11.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "demo": "node demo.mjs",
+    "test": "node --test test/build-integrity.test.js test/gateway.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "esbuild": "^0.28.2",
+    "zxing-wasm": "^3.1.8"
+  }
+}

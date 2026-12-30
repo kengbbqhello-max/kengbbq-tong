@@ -1,0 +1,13 @@
+node_modules/
+dist/
+apps/*/dist/
+apps/*/node_modules/
+apps/*/wrangler.toml
+wrangler.toml
+.wrangler/
+.dev.vars
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log

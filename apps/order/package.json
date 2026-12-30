@@ -1,0 +1,33 @@
+{
+  "name": "quan-ly-cua-hang",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phần mềm quản lý bán hàng cho 1 cửa hàng: bán tại quầy, kho, đơn online, in tem, dashboard.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/",
+    "test:cloud": "node --test test/cloud.test.js test/xoa.test.js test/thuchi-xuat.test.js test/xlsx.test.js test/ton-kho.test.js test/nhap-file.test.js test/thap-phan.test.js test/bao-cao.test.js test/anh-pl.test.js test/sua-don.test.js test/qr-chi-nhanh.test.js test/noi-he-thong.test.js test/barcode-qr.test.js test/sso.test.js test/bao-lech.test.js test/khoi-phuc.test.js test/pg-tx.test.js test/build-integrity.test.js test/safe.test.js test/goi-b.test.js test/perf-cum2.test.js",
+    "build:admin": "node build.mjs admin",
+    "build:shop": "node build.mjs shop",
+    "demo": "node demo.mjs"
+  },
+  "dependencies": {
+    "@zxing/library": "^0.23.0",
+    "bwip-js": "^4.11.4",
+    "express": "^5.1.0",
+    "pg": "^8.23.1",
+    "selfsigned": "^5.5.0",
+    "uqr": "^0.1.3",
+    "zxing-wasm": "^3.1.8"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "esbuild": "^0.28.2",
+    "xlsx": "^0.18.5"
+  }
+}

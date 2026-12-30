@@ -1,0 +1,26 @@
+{
+  "name": "keng-taichinh",
+  "version": "6.3.0",
+  "private": true,
+  "description": "TÀI CHÍNH (Kẻng BBQ): thu chi tiền mặt/chuyển khoản, tài khoản chi tiêu, báo cáo lãi gộp, lãi ròng, trị giá tồn kho theo chi nhánh.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo",
+    "test": "node --test test/",
+    "test:cloud": "node --test test/cloud-tc.test.js test/read-cache.test.js test/pg-tx.test.js test/build-integrity.test.js test/safe.test.js test/goi-b.test.js test/cashbank.test.js test/perf-cum2.test.js",
+    "demo:cloud": "node demo-cloud.mjs",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

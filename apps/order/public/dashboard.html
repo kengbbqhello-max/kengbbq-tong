@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard · TỔNG KHO</title>
+<meta name="description" content="Hệ thống quản trị tổng kho, bán hàng, đơn hàng và tồn kho nội bộ Kẻng BBQ.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/logo.png"><!--pwa--><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Kho Tổng"><!--/pwa-->
+<link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" crossorigin>
+<link rel="modulepreload" href="/app.js"><link rel="modulepreload" href="/icons.js">
+<link rel="stylesheet" href="/style.css">
+<style>
+  :root { --s1: #a0602a; --s2: #00a888; --s3: #2f7a3f; --s4: #c46a28; } /* đã kiểm màu: phân biệt được cả với người mù màu */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .tile { position: relative; overflow: hidden; background: linear-gradient(180deg, #fff, #fdfaf7); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: inset 0 1px 0 #fff, var(--shadow); display: flex; flex-direction: column; gap: 2px; }
+  .tile .hd { display: flex; align-items: center; gap: 10px; color: var(--brown-600); }
+  .tile .hd .muted { color: var(--muted); font-weight: 600; flex: 1; }
+  .tile.warn { border-color: #f1c9a5; background: linear-gradient(180deg, #fffaf5, #fff3e8); }
+  .tile.warn .hd { color: var(--flame-700); }
+  .tile .big { margin-top: 6px; }
+  .tile .muted { font-size: .85rem; }
+  .tile svg.spark { width: 100%; height: 34px; margin-top: 6px; display: block; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .9rem; margin-bottom: 8px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px; }
+  .chart { width: 100%; display: block; touch-action: pan-y; }
+  .charts2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: stretch; }
+  .charts2.even { grid-template-columns: 1fr 1fr; }
+  .charts3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; align-items: stretch; }
+  .charts2 > *, .charts3 > *, .tiles > * { min-width: 0; }
+  @media (max-width: 1100px) { .charts3 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 800px) { .charts2, .charts2.even, .charts3 { grid-template-columns: minmax(0, 1fr); } }
+  .card h2 { display: flex; align-items: center; gap: 10px; }
+  .card h2 .gi { color: var(--brown-600); }
+  .donut-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; justify-content: center; }
+  .donut-wrap svg { width: 170px; height: 170px; flex: 0 0 auto; }
+  .donut-wrap ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .donut-wrap li b { display: block; font-size: 1.05rem; }
+  .hb { display: grid; gap: 12px; }
+  .hb .r { display: grid; grid-template-columns: minmax(70px, 32%) 1fr auto; gap: 10px; align-items: center; font-size: .88rem; }
+  .hb .r .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .hb .r .t { position: relative; height: 14px; border-radius: 99px; background: rgba(139, 94, 60, .1); box-shadow: inset 0 1px 2px rgba(59, 45, 34, .12); overflow: hidden; }
+  .hb .r .t i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, 0) 60%), var(--c, var(--s1)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5); min-width: 6px; }
+  .hb .r .v { font-size: .8rem; font-weight: 700; color: var(--brown-900); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #tip { position: fixed; pointer-events: none; background: rgba(43, 32, 24, .94); color: #fff; padding: 9px 12px; border-radius: 12px; font-size: .85rem; display: none; z-index: 10; box-shadow: 0 12px 30px -10px rgba(0, 0, 0, .6); border: 1px solid rgba(255, 255, 255, .14); }
+  @media (max-width: 600px) { .tiles { grid-template-columns: 1fr 1fr; gap: 10px; } .tile { padding: 12px; } .tile .big { font-size: 1.2rem; } .tile .hd { gap: 6px; } .tile .hd .muted { font-size: .76rem; } .tile svg.spark { height: 24px; } .donut-wrap svg { width: 150px; height: 150px; } }
+  .nodata { text-align: center; color: var(--muted); padding: 40px 10px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="page-head">
+    <h1>Dashboard</h1>
+    <div style="flex:0 0 200px"><label for="days">Khoảng thời gian</label>
+      <select id="days"><option value="7">7 ngày qua</option><option value="30" selected>30 ngày qua</option><option value="90">90 ngày qua</option><option value="180">6 tháng qua</option><option value="365">1 năm qua</option><option value="730">2 năm qua</option></select></div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="charts2">
+    <div class="card">
+      <h2><span class="gi" data-i="chart"></span>Doanh thu theo ngày</h2>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Tại quầy</span><span><i style="background:var(--s2)"></i>Khách đặt (tính khi đã giao)</span></div>
+      <svg id="chart" class="chart" role="img" aria-label="Biểu đồ vùng doanh thu theo ngày, tại quầy và online"></svg>
+      <details style="margin-top:8px"><summary class="muted">Xem dạng bảng</summary><div style="overflow-x:auto"><table><thead><tr><th>Ngày</th><th class="num">Tại quầy</th><th class="num">Khách đặt</th><th class="num">Tổng</th></tr></thead><tbody id="dailyTable"></tbody></table></div></details>
+    </div>
+    <div class="card">
+      <h2><span class="gi" data-i="receipt"></span>Tỷ trọng doanh thu</h2>
+      <div id="donut" class="donut-wrap"></div>
+    </div>
+  </div>
+
+  <div class="charts3">
+    <div class="card"><h2><span class="gi" data-i="wallet"></span>Lợi nhuận theo ngày</h2><svg id="profitChart" class="chart" role="img" aria-label="Biểu đồ cột lãi gộp theo ngày"></svg></div>
+    <div class="card"><h2><span class="gi" data-i="meat"></span>Top bán chạy (doanh thu)</h2><div id="topBars" class="hb"></div></div>
+    <div class="card"><h2><span class="gi" data-i="store"></span>Tồn kho theo phân loại (giá vốn)</h2><div id="catBars" class="hb"></div></div>
+  </div>
+  <div class="charts2 even">
+    <div class="card"><h2><span class="gi" data-i="alert"></span>Sắp hết hàng: tồn so với tồn min</h2><div id="lowBars" class="hb"></div></div>
+    <div class="card"><h2><span class="gi" data-i="contact"></span>Công nợ: phải thu và phải trả</h2><div id="debtBars" class="hb"></div></div>
+  </div>
+
+  <div class="grid2" style="grid-template-columns:1fr 1fr">
+    <div class="card"><h2>Bán chạy nhất</h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Sản phẩm</th><th class="num">SL</th><th class="num">Doanh thu</th></tr></thead><tbody id="top"></tbody></table></div></div>
+    <div class="card"><h2>Cảnh báo hết hàng (dưới tồn min)</h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Sản phẩm</th><th class="num">Tồn</th><th class="num">Tồn min</th></tr></thead><tbody id="low"></tbody></table></div></div>
+  </div>
+  <div class="grid2" style="grid-template-columns:1fr 1fr">
+    <div class="card"><h2>Báo hủy hàng <span class="muted" id="woSum"></span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Ngày</th><th>Sản phẩm</th><th class="num">SL hủy</th><th class="num">Giá trị</th><th>Lý do</th></tr></thead><tbody id="wo"></tbody></table></div></div>
+    <div class="card"><h2>Hàng lệch thực tế so với lý thuyết <span class="muted" id="varSum"></span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Ngày</th><th>Sản phẩm</th><th class="num">Lý thuyết</th><th class="num">Thực tế</th><th class="num">Lệch</th><th class="num">Giá trị</th></tr></thead><tbody id="var"></tbody></table></div></div>
+  </div>
+  <div class="grid2" style="grid-template-columns:1fr 1fr">
+    <div class="card"><h2>Công nợ khách hàng (phải thu) <span class="muted" id="recSum"></span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Khách hàng</th><th class="num">Đang nợ</th></tr></thead><tbody id="debtors"></tbody></table></div>
+      <p><a href="/khach-hang">Thu nợ khách hàng →</a></p></div>
+    <div class="card"><h2>Nợ phải trả nhà cung cấp <span class="muted" id="paySum"></span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>Nhà cung cấp</th><th class="num">Mình đang nợ</th></tr></thead><tbody id="creditors"></tbody></table></div>
+      <p><a href="/nha-cung-cap">Trả nợ nhà cung cấp →</a></p></div>
+  </div>
+  <div class="card"><h2>Đơn khách đặt theo trạng thái</h2><div id="online" class="row"></div>
+    <p><a href="/don-hang">Đi tới danh sách đơn →</a></p></div>
+</main>
+<div id="tip" role="tooltip"></div>
+<script type="module">
+import { $, api, vnd, esc, badge, safe, initPage, time, ic } from '/app.js';
+const me = await initPage();
+let seq = 0;
+const stale = document.body.appendChild(Object.assign(document.createElement('div'), { textContent: 'Đang cập nhật số liệu…', hidden: true, style: 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:50;background:#3a2416;color:#fff;padding:6px 14px;border-radius:99px;font-size:13px' }));
+document.querySelectorAll('[data-i]').forEach(e => (e.innerHTML = ic(e.dataset.i)));
+const short = n => n >= 1e9 ? (n / 1e9).toFixed(1).replace('.0', '') + ' tỷ' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + ' tr' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
+const dm = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+
+const load = safe(async () => { // hiện ngay số lần trước, rồi thay bằng số mới
+  const url = '/api/dashboard?days=' + $('#days').value, key = 'swr:' + me.id + ':' + url, n = ++seq, old = localStorage.getItem(key);
+  if (old) { paint(JSON.parse(old)); stale.hidden = false; }
+  try {
+    const d = await api(url); if (n !== seq) return;
+    try { localStorage.setItem(key, JSON.stringify(d)); } catch {}
+    paint(d);
+  } finally { if (n === seq) stale.hidden = true; }
+});
+const paint = d => {
+  const dd = fillDays(d);
+  const pending = d.online.find(s => s.status === 'cho_xac_nhan')?.n || 0;
+  $('#tiles').innerHTML = [
+    ['Doanh thu hôm nay', vnd(d.today.revenue), `${d.today.orders} đơn · lãi gộp ${vnd(d.today.profit)}`, 0, "cash", spark(dd.map(r => r.quay + r.online), COL.s1)],
+    [`Doanh thu ${d.days} ngày`, vnd(d.range.revenue), `${d.range.orders} đơn · ${d.range.items} sản phẩm`, 0, "chart", spark(dd.map(r => r.quay + r.online), COL.s1)],
+    [`Lãi gộp ${d.days} ngày`, vnd(d.range.profit), d.range.revenue ? `Biên lãi ${Math.round(d.range.profit / d.range.revenue * 100)}%` : '', 0, "wallet", spark(dd.map(r => r.profit), COL.s3)],
+    ['Đơn online chờ xác nhận', pending, pending ? '<a href="/don-hang">Xử lý ngay →</a>' : 'Không có đơn chờ', 0, "clipboard", ''],
+    ['Giá trị tồn kho (giá vốn)', vnd(d.stock_value), `${d.low_stock.length} mặt hàng dưới tồn min`, d.low_stock.length, "store"],
+    [`Hủy hàng ${d.days} ngày`, vnd(d.write_off_value), `${d.write_offs.length} lần báo hủy`, d.write_off_value, "trash"],
+    ['Khách nợ (phải thu)', vnd(d.receivable), `${d.debtors.length} khách đang nợ · <a href="/khach-hang">Xem →</a>`, d.receivable, "contact"],
+    ['Nợ nhà cung cấp (phải trả)', vnd(d.payable), `${d.creditors.length} NCC · <a href="/nha-cung-cap">Xem →</a>`, d.payable, "truck"],
+    [`Lệch kiểm kê ${d.days} ngày`, vnd(d.variance_short - d.variance_over), `Thiếu ${vnd(d.variance_short)} · thừa ${vnd(d.variance_over)}`, d.variance_short, "alert"],
+  ].map(([t, v, s, warn, icon, sp]) => `<div class="tile ${warn ? 'warn' : ''}"><div class="hd"><span class="gi">${ic(icon)}</span><span class="muted">${t}</span></div><div class="big">${v}</div><div class="muted">${s}</div>${sp || ''}</div>`).join('');
+  const dm2 = iso => time(iso).split(' ').pop();
+  $('#woSum').textContent = d.write_offs.length ? '· ' + vnd(d.write_off_value) : '';
+  $('#wo').innerHTML = d.write_offs.map(m => `<tr><td>${dm2(m.created_at)}</td><td>${esc(m.name)}<div class="muted">${esc(m.user_name || '')}</div></td>
+    <td class="num minus">${-m.delta} ${esc(m.unit)}</td><td class="num">${vnd(-m.value)}</td><td class="muted">${esc(m.note)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="empty">Không có hàng bị hủy</td></tr>';
+  $('#varSum').textContent = d.variances.length ? `· thiếu ${vnd(d.variance_short)}` : '';
+  $('#var').innerHTML = d.variances.map(m => `<tr><td>${dm2(m.created_at)}</td><td>${esc(m.name)}<div class="muted">${esc(m.note)}</div></td>
+    <td class="num">${m.theory}</td><td class="num">${m.actual}</td><td class="num ${m.delta < 0 ? 'minus' : 'plus'}">${m.delta > 0 ? '+' : ''}${qtyf(m.delta)}</td>
+    <td class="num">${vnd(m.value)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Không có chênh lệch kiểm kê</td></tr>';
+
+  $('#recSum').textContent = d.receivable ? '· ' + vnd(d.receivable) : '';
+  $('#paySum').textContent = d.payable ? '· ' + vnd(d.payable) : '';
+  $('#debtors').innerHTML = d.debtors.map(c => `<tr class="click" data-href="/khach-hang?id=${c.id}"><td>${esc(c.name)}<div class="muted">${esc(c.phone || '')}</div></td>
+    <td class="num minus">${vnd(c.debt)}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">Không có khách nào đang nợ</td></tr>';
+  $('#creditors').innerHTML = d.creditors.map(s => `<tr class="click" data-href="/nha-cung-cap?id=${s.id}"><td>${esc(s.name)}<div class="muted">${esc(s.phone || '')}</div></td>
+    <td class="num minus">${vnd(s.debt)}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">Không nợ nhà cung cấp nào</td></tr>';
+  drawCharts(d);
+  $('#top').innerHTML = d.top.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.qty}</td><td class="num">${vnd(t.revenue)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Chưa có dữ liệu</td></tr>';
+  $('#low').innerHTML = d.low_stock.map(p => `<tr><td>${esc(p.name)}<div class="muted">${esc(p.sku)}</div></td><td class="num ${p.stock ? '' : 'minus'}">${p.stock === 0 ? '⚠ Hết hàng' : p.stock + ' ' + esc(p.unit)}</td><td class="num">${qtyf(p.low_stock)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Không có sản phẩm nào sắp hết</td></tr>';
+  $('#online').innerHTML = ['cho_xac_nhan', 'da_xac_nhan', 'dang_giao', 'da_giao', 'da_huy'].map(s =>
+    `<div class="tile">${badge(s)}<div class="big">${d.online.find(x => x.status === s)?.n || 0}</div></div>`).join('');
+};
+
+const NS = 'http://www.w3.org/2000/svg';
+const COL = { s1: '#a0602a', s2: '#00a888', s3: '#2f7a3f', s4: '#c46a28', grid: '#eadfd4', txt: '#84705f' };
+const tip = $('#tip');
+const showTip = (e, html) => { tip.innerHTML = html; tip.style.display = 'block'; const w = tip.offsetWidth; tip.style.left = Math.max(8, Math.min(e.clientX + 14, innerWidth - w - 8)) + 'px'; tip.style.top = e.clientY + 14 + 'px'; };
+const hideTip = () => (tip.style.display = 'none');
+let uid = 0;
+const nice = max => { const step = Math.pow(10, Math.floor(Math.log10(max || 1))); return Math.ceil((max || 1) / step) * step; };
+// Mượt đường cong (Catmull-Rom → Bézier) nhưng không vọt ra ngoài khoảng dữ liệu.
+const smooth = pts => pts.length < 3 ? 'M' + pts.map(p => p.join(',')).join(' L') : pts.reduce((d, p, i, a) => {
+  if (!i) return `M${p[0]},${p[1]}`;
+  const p0 = a[i - 2] || p, p1 = a[i - 1], p2 = p, p3 = a[i + 1] || p2, k = 0.18;
+  const c1y = Math.max(Math.min(p1[1] + (p2[1] - p0[1]) * k, Math.max(p1[1], p2[1])), Math.min(p1[1], p2[1]));
+  const c2y = Math.max(Math.min(p2[1] - (p3[1] - p1[1]) * k, Math.max(p1[1], p2[1])), Math.min(p1[1], p2[1]));
+  return d + ` C${p1[0] + (p2[0] - p0[0]) * k},${c1y} ${p2[0] - (p3[0] - p1[0]) * k},${c2y} ${p2[0]},${p2[1]}`;
+}, '');
+
+// Biểu đồ vùng chồng: series = [{ name, color, values }]; days = [{ day }]
+function areaChart(svg, days, series) {
+  const W = svg.clientWidth || 700, H = 270, L = 52, R = 10, T = 12, B = 26, n = days.length;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+  const tot = days.map((_, i) => series.reduce((s, r) => s + r.values[i], 0)), top = nice(Math.max(...tot, 1));
+  const x = i => L + (n < 2 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1)), y = v => T + (H - T - B) * (1 - v / top);
+  const id = 'g' + ++uid; let out = '<defs>' + series.map((r, k) => `<linearGradient id="${id}${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${r.color}" stop-opacity=".55"/><stop offset="1" stop-color="${r.color}" stop-opacity=".06"/></linearGradient>`).join('') + '</defs>';
+  for (let i = 0; i <= 4; i++) { const v = top * i / 4; out += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${COL.grid}" ${i ? 'stroke-dasharray="3 4"' : ''}/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${COL.txt}">${short(v)}</text>`; }
+  const every = Math.ceil(n / 8); days.forEach((r, i) => { if (i % every === 0) out += `<text x="${x(i)}" y="${H - 7}" text-anchor="middle" font-size="11" fill="${COL.txt}">${dm(r.day)}</text>`; });
+  const cum = series.map(() => new Array(n).fill(0)); // lớp dưới cùng vẽ trước
+  series.forEach((r, k) => days.forEach((_, i) => (cum[k][i] = r.values[i] + (k ? cum[k - 1][i] : 0))));
+  [...series.keys()].reverse().forEach(k => {
+    const top_ = cum[k].map((v, i) => [x(i), y(v)]), low = k ? cum[k - 1].map((v, i) => [x(i), y(v)]) : days.map((_, i) => [x(i), y(0)]);
+    const line = smooth(top_), back = smooth([...low].reverse());
+    out += `<path d="${line} L${low[n - 1][0]},${low[n - 1][1]} ${back.replace(/^M[^ ]+/, '')} Z" fill="url(#${id}${k})"/><path d="${line}" fill="none" stroke="${series[k].color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  });
+  out += `<line id="${id}x" y1="${T}" y2="${H - B}" stroke="${COL.s1}" stroke-opacity=".35" stroke-dasharray="3 3" style="display:none"/>`;
+  svg.innerHTML = out;
+  const cur = svg.querySelector('#' + id + 'x');
+  svg.onpointermove = e => {
+    const rc = svg.getBoundingClientRect(), px = (e.clientX - rc.left) * W / rc.width;
+    const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(n - 1, 1)))));
+    cur.setAttribute('x1', x(i)); cur.setAttribute('x2', x(i)); cur.style.display = '';
+    showTip(e, `<b>${dm(days[i].day)}</b>` + series.map(r => `<br><span style="color:${r.color}">●</span> ${r.name}: ${vnd(r.values[i])}`).join('') + `<br>Tổng: <b>${vnd(tot[i])}</b>`);
+  };
+  svg.onpointerleave = () => { hideTip(); cur.style.display = 'none'; };
+}
+
+// Biểu đồ cột (lãi gộp theo ngày)
+function columnChart(svg, days, values, color) {
+  const W = svg.clientWidth || 360, H = 220, L = 40, R = 6, T = 10, B = 24, n = days.length;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+  const mx = Math.max(...values, 1), mn = Math.min(...values, 0), top = nice(mx), bot = mn < 0 ? -nice(-mn) : 0;
+  const y = v => T + (H - T - B) * (1 - (v - bot) / (top - bot)), slot = (W - L - R) / n, bw = Math.max(2, Math.min(18, slot * .66));
+  const id = 'c' + ++uid; let out = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".55"/></linearGradient></defs>`;
+  for (let i = 0; i <= 3; i++) { const v = bot + (top - bot) * i / 3; out += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${COL.grid}" ${i ? 'stroke-dasharray="3 4"' : ''}/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10.5" fill="${COL.txt}">${short(v)}</text>`; }
+  const every = Math.ceil(n / 6);
+  days.forEach((r, i) => {
+    const cx = L + i * slot + (slot - bw) / 2, v = values[i], y0 = y(0), y1 = y(v), h = Math.abs(y0 - y1);
+    if (h > .5) out += `<rect x="${cx}" y="${Math.min(y0, y1)}" width="${bw}" height="${h}" rx="${Math.min(4, bw / 2)}" fill="${v < 0 ? '#b4372b' : `url(#${id})`}"/>`;
+    if (i % every === 0) out += `<text x="${cx + bw / 2}" y="${H - 7}" text-anchor="middle" font-size="10.5" fill="${COL.txt}">${dm(r.day)}</text>`;
+    out += `<rect x="${L + i * slot}" y="${T}" width="${slot}" height="${H - T - B}" fill="transparent" data-i="${i}"/>`;
+  });
+  svg.innerHTML = out;
+  svg.onpointermove = e => { const i = e.target.dataset?.i; if (i === undefined) return hideTip(); showTip(e, `<b>${dm(days[i].day)}</b><br>Lãi gộp: <b>${vnd(values[i])}</b>`); };
+  svg.onpointerleave = hideTip;
+}
+
+// Vành khuyên: items = [{ name, color, value }]
+function donut(el, items) {
+  const sum = items.reduce((s, r) => s + r.value, 0);
+  if (!sum) return (el.innerHTML = '<div class="nodata">Chưa có doanh thu trong khoảng này</div>');
+  const R = 62, C = 2 * Math.PI * R; let off = 0;
+  const arcs = items.map(r => { const len = C * r.value / sum, a = `<circle r="${R}" cx="85" cy="85" fill="none" stroke="${r.color}" stroke-width="22" stroke-dasharray="${Math.max(len - 3, 0)} ${C - Math.max(len - 3, 0)}" stroke-dashoffset="${-off}" transform="rotate(-90 85 85)" stroke-linecap="round"/>`; off += len; return a; }).join('');
+  el.innerHTML = `<svg viewBox="0 0 170 170" role="img" aria-label="Tỷ trọng doanh thu tại quầy và online"><circle r="${R}" cx="85" cy="85" fill="none" stroke="rgba(139,94,60,.1)" stroke-width="22"/>${arcs}
+    <text x="85" y="82" text-anchor="middle" font-size="11" fill="${COL.txt}">Tổng</text><text x="85" y="102" text-anchor="middle" font-size="16" font-weight="800" fill="#33261b">${short(sum)}</text></svg>
+    <ul>${items.map(r => `<li><span class="muted"><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${r.color};margin-right:6px"></i>${r.name}</span><b>${vnd(r.value)}</b><span class="muted">${Math.round(r.value / sum * 100)}%</span></li>`).join('')}</ul>`;
+}
+
+// Thanh ngang HTML: rows = [{ name, value, text, color }], max = giá trị 100%
+function hbars(el, rows, max, empty = 'Chưa có dữ liệu') {
+  if (!rows.length) return (el.innerHTML = `<div class="nodata">${empty}</div>`);
+  const m = max || Math.max(...rows.map(r => r.value), 1);
+  el.innerHTML = rows.map(r => `<div class="r"><span class="n" title="${esc(r.name)}">${esc(r.name)}</span><div class="t"><i style="width:${Math.max(0, Math.min(100, r.value / m * 100))}%;--c:${r.color || COL.s1}"></i></div><span class="v">${esc(r.text ?? vnd(r.value))}</span></div>`).join('');
+}
+
+// Đường nhỏ trong ô số liệu
+function spark(values, color) {
+  if (values.length < 2 || !values.some(Boolean)) return '';
+  const W = 200, H = 34, mx = Math.max(...values, 1), mn = Math.min(...values, 0), id = 's' + ++uid;
+  const pts = values.map((v, i) => [i * W / (values.length - 1), 3 + (H - 8) * (1 - (v - mn) / (mx - mn || 1))]);
+  const line = smooth(pts);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><path d="${line} L${W},${H} L0,${H} Z" fill="url(#${id})"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/></svg>`;
+}
+
+// Điền đủ mọi ngày trong khoảng (ngày không bán = 0), theo giờ Việt Nam.
+function fillDays(d) {
+  const byDay = new Map(d.daily.map(r => [r.day, r])), prof = new Map((d.daily_profit || []).map(r => [r.day, Number(r.profit) || 0]));
+  const days = [], today = new Date(Date.now() + 7 * 3600e3);
+  for (let i = d.days - 1; i >= 0; i--) {
+    const day = new Date(today - i * 86400e3).toISOString().slice(0, 10), r = byDay.get(day) || {};
+    days.push({ day, quay: Number(r.quay) || 0, online: Number(r.online) || 0, profit: prof.get(day) || 0 });
+  }
+  return days;
+}
+let last; // dữ liệu lần tải gần nhất, để vẽ lại khi đổi cỡ cửa sổ mà không gọi lại server
+function drawCharts(d) {
+  last = d;
+  const days = fillDays(d);
+  $('#dailyTable').innerHTML = days.filter(r => r.quay || r.online).reverse().map(r => `<tr><td>${dm(r.day)}</td><td class="num">${vnd(r.quay)}</td><td class="num">${vnd(r.online)}</td><td class="num">${vnd(r.quay + r.online)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có doanh thu</td></tr>';
+  areaChart($('#chart'), days, [{ name: 'Tại quầy', color: COL.s1, values: days.map(r => r.quay) }, { name: 'Khách đặt', color: COL.s2, values: days.map(r => r.online) }]);
+  donut($('#donut'), [{ name: 'Tại quầy', color: COL.s1, value: days.reduce((s, r) => s + r.quay, 0) }, { name: 'Khách đặt', color: COL.s2, value: days.reduce((s, r) => s + r.online, 0) }]);
+  columnChart($('#profitChart'), days, days.map(r => r.profit), COL.s3);
+  hbars($('#topBars'), d.top.map(t => ({ name: t.name, value: Number(t.revenue), text: `${short(Number(t.revenue))} · ${t.qty}` })), 0);
+  hbars($('#catBars'), (d.stock_by_cat || []).filter(c => Number(c.value) > 0).map(c => ({ name: c.name, value: Number(c.value), text: short(Number(c.value)), color: COL.s4 })), 0, 'Chưa có hàng tồn');
+  hbars($('#lowBars'), d.low_stock.slice(0, 8).map(p => ({ name: p.name, value: p.stock, text: `${qtyf(p.stock)} / ${qtyf(p.low_stock)} ${p.unit}`, color: p.stock ? COL.s4 : '#b4372b' })),
+    Math.max(...d.low_stock.slice(0, 8).map(p => p.low_stock), 1), 'Không có sản phẩm nào sắp hết');
+  hbars($('#debtBars'), [{ name: 'Khách nợ (phải thu)', value: d.receivable, text: vnd(d.receivable), color: COL.s2 }, { name: 'Nợ NCC (phải trả)', value: d.payable, text: vnd(d.payable), color: '#b4372b' }], Math.max(d.receivable, d.payable, 1));
+}
+
+$('#days').onchange = load;
+document.addEventListener('click', e => { const h = e.target.closest('[data-href]')?.dataset.href; if (h) location.href = h; });
+addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(() => last && drawCharts(last), 200); });
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,246 @@
+// Build hợp nhất 8 phân hệ Kẻng BBQ (100% code 6 repo GitHub) vào 1 thư mục dist/ duy nhất cho Cloudflare Pages.
+// Mỗi phân hệ nằm ở đường dẫn + PWA manifest + icon + Service Worker scope riêng -> cài độc lập trên cả iPhone & Android.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DIST = resolve(__dirname, 'dist');
+
+export const TARGETS = [
+  { app: 'tong',      args: [],        dir: 'tong',     prefix: '/tong' },
+  { app: 'taichinh',  args: [],        dir: 'tc',       prefix: '/tc' },
+  { app: 'kiemkho',   args: [],        dir: 'kk',       prefix: '/kk' },
+  { app: 'khachhang', args: [],        dir: 'kh',       prefix: '/kh' },
+  { app: 'nhansu',    args: ['admin'], dir: 'nhansu',   prefix: '/nhansu' },
+  { app: 'nhansu',    args: ['staff'], dir: 'nv',       prefix: '/nv' },
+  { app: 'order',     args: ['admin'], dir: 'tong-kho', prefix: '/tong-kho' },
+  { app: 'order',     args: ['shop'],  dir: 'order',    prefix: '/order' },
+];
+
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function makeShim(prefix) {
+  return `<script>(()=>{const B=${JSON.stringify(prefix)},P=x=>{if(typeof x!=="string")return x;if(!x.startsWith("/")||x.startsWith("//")||x===B||x.startsWith(B+"/"))return x;return x==="/"?B+"/":B+x;};window.__KENG_BASE=B;window.__KENG_URL=P;const F=window.fetch.bind(window);window.fetch=(i,o)=>{if(typeof i==="string"&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i))i=P(i);else if(i instanceof URL&&i.origin===location.origin&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i.pathname))i=new URL(P(i.pathname)+i.search+i.hash,i.origin);return F(i,o);};})();</script>`;
+}
+
+function prefixPath(p, prefix) {
+  if (!p || !p.startsWith('/') || p.startsWith('//')) return p;
+  if (p === prefix || p.startsWith(prefix + '/')) return p;
+  return p === '/' ? prefix + '/' : prefix + p;
+}
+
+function prefixHtml(raw, prefix) {
+  let html = raw;
+  // Rewrite các thuộc tính URL gốc: href="/...", src="/...", data-href="/..."
+  html = html.replace(/\b(href|src|data-href)=(["'])(\/(?!\/)[^"']*)\2/gi, (_, attr, q, val) => {
+    return `${attr}=${q}${prefixPath(val, prefix)}${q}`;
+  });
+  // Gắn scope cho Service Worker
+  html = html.replace(
+    /navigator\.serviceWorker\.register\((["'])\/(?:[a-z0-9-]+\/)?sw\.js\1\)/gi,
+    `navigator.serviceWorker.register("${prefix}/sw.js",{scope:"${prefix}/"})`,
+  );
+  // Chèn fetch/url shim ngay sau <meta charset=...> (hoặc <head>)
+  const shim = makeShim(prefix);
+  if (/<meta\s+charset=["']?utf-8["']?\s*\/?>/i.test(html)) {
+    html = html.replace(/(<meta\s+charset=["']?utf-8["']?\s*\/?>)/i, `$1${shim}`);
+  } else {
+    html = html.replace(/(<head[^>]*>)/i, `$1${shim}`);
+  }
+  return html;
+}
+
+function prefixJs(raw, prefix) {
+  let js = raw;
+  // Static asset directories trong quotes hoặc url()
+  js = js.replace(/(['"(])\/(assets|fonts|vendor|img|audio)\//g, `$1${prefix}/$2/`);
+  // Root static icon/logo files trong quotes hoặc url()
+  js = js.replace(/(['"(])\/(logo\.png|favicon\.svg|apple-touch-icon\.png|icon-[a-z0-9-]+\.png)/g, `$1${prefix}/$2`);
+  // Thuộc tính src="/api/..." hoặc href="/api/..." trong template string HTML
+  js = js.replace(/\b(src|href)=(["'])\/api\//g, `$1=$2${prefix}/api/`);
+  // Speculation rules (href_matches: "/*" | "/dang-nhap*" | "/api/*" | "/sso*" | "/internal/*" | "/")
+  js = js.replace(/href_matches\s*:\s*(["'])(\/(?!\/)[^"']*)\1/g, (_, q, val) => {
+    return `href_matches:${q}${prefixPath(val, prefix)}${q}`;
+  });
+  // Chặn double-prefix nếu có file đã prefix sẵn
+  const dbl = new RegExp(`${escRe(prefix)}${escRe(prefix)}/`, 'g');
+  js = js.replace(dbl, `${prefix}/`);
+  return js;
+}
+
+function prefixCss(raw, prefix) {
+  let css = raw;
+  css = css.replace(/url\(\s*(['"]?)\/(fonts|img|audio|vendor|assets)\//gi, `url($1${prefix}/$2/`);
+  css = css.replace(/url\(\s*(['"]?)\/(logo\.png|favicon\.svg|apple-touch-icon\.png|icon-[a-z0-9-]+\.png)/gi, `url($1${prefix}/$2`);
+  return css;
+}
+
+function prefixManifest(raw, prefix, fileName) {
+  const m = JSON.parse(raw);
+  if (prefix === '/tong' && fileName === 'manifest-dashboard.webmanifest') {
+    m.id = '/tong/dashboard';
+    m.start_url = '/tong/dashboard#/dashboard';
+    m.scope = '/tong/dashboard';
+  } else {
+    m.id = `${prefix}/`;
+    m.start_url = `${prefix}/`;
+    m.scope = `${prefix}/`;
+  }
+  if (Array.isArray(m.icons)) {
+    m.icons = m.icons.map(ic => ({ ...ic, src: prefixPath(ic.src, prefix) }));
+  }
+  if (Array.isArray(m.shortcuts)) {
+    m.shortcuts = m.shortcuts.map(sc => ({
+      ...sc,
+      url: sc.url ? prefixPath(sc.url, prefix) : sc.url,
+      icons: Array.isArray(sc.icons) ? sc.icons.map(ic => ({ ...ic, src: prefixPath(ic.src, prefix) })) : sc.icons,
+    }));
+  }
+  return JSON.stringify(m, null, 2);
+}
+
+function prefixSw(raw, prefix) {
+  let sw = raw;
+  // Prefix mảng precache P=[...]
+  sw = sw.replace(/\bP=(\[[^\]]*\])/, (_, arrJson) => {
+    try {
+      const arr = JSON.parse(arrJson).map(u => prefixPath(u, prefix));
+      return `P=${JSON.stringify(arr)}`;
+    } catch {
+      return `P=${arrJson}`;
+    }
+  });
+  // Prefix các đường dẫn kiểm tra trong sw.js
+  for (const p of ['/api/', '/internal/', '/sso', '/sw.js', '/assets/', '/fonts/', '/vendor/', '/img/', '/audio/']) {
+    sw = sw.replace(new RegExp(`'${escRe(p)}'`, 'g'), `'${prefix}${p}'`);
+  }
+  sw = sw.replace(/match\('\/'\)/g, `match('${prefix}/')`);
+  sw = sw.replace(/u==='\/'/g, `u==='${prefix}/'`);
+  sw = sw.replace(/pathname==='\/'/g, `pathname==='${prefix}/'`);
+  return sw;
+}
+
+function processSubDist(subDir, prefix) {
+  const entries = readdirSync(subDir, { withFileTypes: true });
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    const fp = join(subDir, e.name);
+    if (e.name.endsWith('.html')) {
+      writeFileSync(fp, prefixHtml(readFileSync(fp, 'utf8'), prefix), 'utf8');
+    } else if (e.name.endsWith('.webmanifest')) {
+      writeFileSync(fp, prefixManifest(readFileSync(fp, 'utf8'), prefix, e.name), 'utf8');
+    } else if (e.name === 'sw.js') {
+      writeFileSync(fp, prefixSw(readFileSync(fp, 'utf8'), prefix), 'utf8');
+    }
+  }
+  const assetsDir = join(subDir, 'assets');
+  if (existsSync(assetsDir)) {
+    for (const e of readdirSync(assetsDir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const fp = join(assetsDir, e.name);
+      if (e.name.endsWith('.js')) {
+        writeFileSync(fp, prefixJs(readFileSync(fp, 'utf8'), prefix), 'utf8');
+      } else if (e.name.endsWith('.css')) {
+        writeFileSync(fp, prefixCss(readFileSync(fp, 'utf8'), prefix), 'utf8');
+      }
+    }
+  }
+}
+
+export function buildAll() {
+  rmSync(DIST, { recursive: true, force: true });
+  mkdirSync(DIST, { recursive: true });
+
+  for (const t of TARGETS) {
+    const appDir = resolve(__dirname, 'apps', t.app);
+    console.log(`→ Build ${t.app} ${t.args.join(' ')} → dist/${t.dir}`);
+    execFileSync(process.execPath, ['build.mjs', ...t.args], { cwd: appDir, stdio: 'inherit' });
+    const outSub = join(DIST, t.dir);
+    cpSync(join(appDir, 'dist'), outSub, { recursive: true });
+    for (const meta of ['_routes.json', '_headers', 'robots.txt']) {
+      rmSync(join(outSub, meta), { force: true });
+    }
+    processSubDist(outSub, t.prefix);
+    rmSync(join(appDir, 'dist'), { recursive: true, force: true });
+    rmSync(join(appDir, 'wrangler.toml'), { force: true });
+  }
+
+  // Root Cloudflare Pages files
+  writeFileSync(join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
+  writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
+    version: 1,
+    include: [
+      '/',
+      '/tong', '/tong/api/*', '/tong/sso', '/tong/dashboard',
+      '/tc', '/tc/api/*', '/tc/internal/*', '/tc/sso',
+      '/kk', '/kk/api/*', '/kk/internal/*', '/kk/sso',
+      '/kh', '/kh/api/*', '/kh/internal/*', '/kh/sso',
+      '/nhansu', '/nhansu/api/*', '/nhansu/internal/*', '/nhansu/sso',
+      '/nv', '/nv/api/*',
+      '/tong-kho', '/tong-kho/*',
+      '/order', '/order/*',
+    ],
+    exclude: [
+      '/tong-kho/assets/*', '/tong-kho/fonts/*', '/tong-kho/vendor/*', '/tong-kho/img/*', '/tong-kho/*.png', '/tong-kho/*.webmanifest', '/tong-kho/sw.js',
+      '/order/assets/*', '/order/fonts/*', '/order/vendor/*', '/order/img/*', '/order/*.png', '/order/*.webmanifest', '/order/sw.js',
+    ],
+  }, null, 2), 'utf8');
+
+  writeFileSync(join(DIST, '_headers'), `/*
+  X-Robots-Tag: noindex, nofollow
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+/nhansu/*
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=()
+/nv/*
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=()
+/tong-kho/*
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=()
+/*/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/*/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+/*/vendor/*
+  Cache-Control: public, max-age=2592000
+/*/img/*
+  Cache-Control: public, max-age=2592000
+/*/audio/*
+  Cache-Control: public, max-age=2592000
+/*/*.png
+  Cache-Control: public, max-age=2592000
+/*/*.svg
+  Cache-Control: public, max-age=2592000
+/*/sw.js
+  Cache-Control: no-cache
+/*/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+/*/
+  Cache-Control: public, max-age=0, must-revalidate
+`, 'utf8');
+
+  const projectName = process.env.CF_PAGES_PROJECT_NAME || 'kengbbq-tong';
+  writeFileSync(resolve(__dirname, 'wrangler.toml'), `# Tạo tự động bởi build.mjs (không sửa tay, không đưa lên GitHub)
+name = "${projectName}"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Chạy Worker gần Supabase Singapore
+[placement]
+mode = "smart"
+
+# Hyperdrive dùng chung với hệ thống hiện tại
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "070088671a13463d8c348a61fa56b50b"
+`, 'utf8');
+
+  console.log('✓ Hoàn tất build hợp nhất 8 phân hệ vào dist/');
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) buildAll();

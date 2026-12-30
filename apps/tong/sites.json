@@ -1,0 +1,47 @@
+[
+  {
+    "id": "kho",
+    "name": "Kho Tổng",
+    "desc": "Kho, nhập hàng, bán hàng, đơn các chi nhánh",
+    "icon": "store",
+    "url": "http://localhost:3100",
+    "summary_url": "http://localhost:3100",
+    "scope": "hq"
+  },
+  {
+    "id": "nhansu",
+    "name": "QL Nhân Sự",
+    "desc": "Xếp ca, bảng công, lương, nhân viên theo từng chi nhánh",
+    "icon": "users",
+    "url": "http://localhost:3201",
+    "sync_url": "http://localhost:3201",
+    "summary_url": "http://localhost:3201"
+  },
+  {
+    "id": "khachhang",
+    "name": "QL Khách Hàng",
+    "desc": "Booking, feedback và thống kê khách theo từng chi nhánh",
+    "icon": "contact",
+    "url": "http://localhost:3401",
+    "sync_url": "http://localhost:3401",
+    "summary_url": "http://localhost:3401"
+  },
+  {
+    "id": "kiemkho",
+    "name": "KIỂM KHO CN",
+    "desc": "Nhập hàng, kiểm kho cuối ngày, xuất dùng, tồn kho và báo hủy hàng theo chi nhánh",
+    "icon": "box",
+    "url": "http://localhost:3501",
+    "sync_url": "http://localhost:3501",
+    "summary_url": "http://localhost:3501"
+  },
+  {
+    "id": "taichinh",
+    "name": "TÀI CHÍNH",
+    "desc": "Thu chi tiền mặt, chuyển khoản, tài khoản chi tiêu, lãi gộp, lãi ròng, tồn kho theo chi nhánh",
+    "icon": "cash",
+    "url": "http://localhost:3601",
+    "sync_url": "http://localhost:3601",
+    "summary_url": "http://localhost:3601"
+  }
+]

@@ -1,0 +1,99 @@
+// Kiểm thử tính toàn vẹn bản build hợp nhất dist/ (8 phân hệ Multi-PWA, 0 POS/BOM, Worker bundle size).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { build } from 'esbuild';
+import { TARGETS } from '../build.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = join(ROOT, 'dist');
+
+test('không chứa code POS/BOM/HĐĐT của kengbbq-app', () => {
+  for (const forbidden of ['pos-view', 'kds-view', 'einvoice', 'bom-inventory', 'menu-seed', 'vietqr']) {
+    assert.ok(!existsSync(join(ROOT, 'src', forbidden)), `Không được có ${forbidden}`);
+  }
+  const appDirs = readdirSync(join(ROOT, 'apps'));
+  assert.deepEqual(appDirs.sort(), ['khachhang', 'kiemkho', 'nhansu', 'order', 'taichinh', 'tong']);
+});
+
+test('dist/ chứa đủ 8 phân hệ và mọi HTML đều có prefix + asset tồn tại', () => {
+  assert.ok(existsSync(DIST), 'Chưa có dist/ — hãy chạy npm run build');
+  for (const t of TARGETS) {
+    const sub = join(DIST, t.dir);
+    assert.ok(existsSync(sub), `Thiếu thư mục dist/${t.dir}`);
+    assert.ok(!existsSync(join(sub, '_routes.json')), `Không được còn _routes.json trong dist/${t.dir}`);
+    assert.ok(!existsSync(join(sub, '_headers')), `Không được còn _headers trong dist/${t.dir}`);
+    assert.ok(existsSync(join(sub, 'sw.js')), `Thiếu sw.js trong dist/${t.dir}`);
+
+    const htmlFiles = readdirSync(sub).filter(f => f.endsWith('.html'));
+    assert.ok(htmlFiles.length > 0, `Thiếu file HTML trong dist/${t.dir}`);
+    for (const hf of htmlFiles) {
+      const html = readFileSync(join(sub, hf), 'utf8');
+      assert.ok(html.includes(`const B=${JSON.stringify(t.prefix)}`) && html.includes('__KENG_BASE=B'), `Thiếu shim __KENG_BASE trong ${t.dir}/${hf}`);
+      assert.ok(!/(?:href|src)="\/(?:assets|fonts|vendor|img)\//.test(html), `Còn đường dẫn chưa prefix trong ${t.dir}/${hf}`);
+      for (const m of html.matchAll(new RegExp(`${t.prefix}/assets/[A-Za-z0-9_.-]+`, 'g'))) {
+        assert.ok(existsSync(join(DIST, m[0].slice(1))), `Thiếu asset đích ${m[0]} từ ${t.dir}/${hf}`);
+      }
+    }
+  }
+});
+
+test('9 PWA manifest có id/scope/start_url độc lập và icon tồn tại', () => {
+  const manifestPaths = [
+    'tong/manifest.webmanifest',
+    'tong/manifest-dashboard.webmanifest',
+    'tc/manifest.webmanifest',
+    'kk/manifest.webmanifest',
+    'kh/manifest.webmanifest',
+    'nhansu/manifest.webmanifest',
+    'nv/manifest.webmanifest',
+    'tong-kho/manifest.webmanifest',
+    'order/manifest.webmanifest',
+  ];
+  const ids = new Set();
+  for (const rel of manifestPaths) {
+    const fp = join(DIST, rel);
+    assert.ok(existsSync(fp), `Thiếu manifest ${rel}`);
+    const m = JSON.parse(readFileSync(fp, 'utf8'));
+    assert.ok(m.id && m.start_url && m.scope, `Manifest ${rel} thiếu id/start_url/scope`);
+    assert.ok(!ids.has(m.id), `Trùng manifest id: ${m.id}`);
+    ids.add(m.id);
+    assert.ok(m.start_url.startsWith(m.scope), `start_url không nằm trong scope tại ${rel}`);
+    assert.ok(Array.isArray(m.icons) && m.icons.length > 0, `Manifest ${rel} thiếu icons`);
+    for (const ic of m.icons) {
+      assert.ok(ic.src.startsWith('/'), `Icon phải bắt đầu bằng / tại ${rel}`);
+      assert.ok(existsSync(join(DIST, ic.src.slice(1))), `Thiếu file icon ${ic.src} trong ${rel}`);
+    }
+  }
+});
+
+test('_headers bật geolocation=(self) cho nhansu/nv và camera=(self) cho tong-kho', () => {
+  const headers = readFileSync(join(DIST, '_headers'), 'utf8');
+  assert.match(headers, /\/nhansu\/\*[\s\S]*?geolocation=\(self\)/);
+  assert.match(headers, /\/nv\/\*[\s\S]*?geolocation=\(self\)/);
+  assert.match(headers, /\/tong-kho\/\*[\s\S]*?camera=\(self\)/);
+  assert.ok(existsSync(join(DIST, '_routes.json')));
+  assert.ok(existsSync(join(DIST, 'robots.txt')));
+});
+
+test('Cloudflare Worker bundle (functions/[[path]].js) nhỏ hơn xa giới hạn 3 MB gói Free', async () => {
+  const res = await build({
+    entryPoints: [join(ROOT, 'functions/[[path]].js')],
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'es2022',
+    external: ['node:*', 'cloudflare:*', 'pg-native', 'pg-cloudflare'],
+    write: false,
+  });
+  const code = res.outputFiles[0].contents;
+  const gz = gzipSync(code);
+  const rawKb = Math.round(code.length / 1024);
+  const gzKb = Math.round(gz.length / 1024);
+  assert.ok(gz.length < 500 * 1024, `Worker gzipped quá lớn: ${gzKb} KB`);
+  console.log(`  Worker bundle: ${rawKb} KB raw / ${gzKb} KB gzipped`);
+});
