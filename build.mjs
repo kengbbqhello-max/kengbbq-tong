@@ -173,13 +173,12 @@ export function buildAll() {
   writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
     version: 1,
     include: [
-      '/',
-      '/tong', '/tong/api/*', '/tong/sso', '/tong/dashboard',
-      '/tc', '/tc/api/*', '/tc/internal/*', '/tc/sso',
-      '/kk', '/kk/api/*', '/kk/internal/*', '/kk/sso',
-      '/kh', '/kh/api/*', '/kh/internal/*', '/kh/sso',
-      '/nhansu', '/nhansu/api/*', '/nhansu/internal/*', '/nhansu/sso',
-      '/nv', '/nv/api/*',
+      '/tong/api/*', '/tong/sso', '/tong/dashboard',
+      '/tc/api/*', '/tc/internal/*', '/tc/sso',
+      '/kk/api/*', '/kk/internal/*', '/kk/sso',
+      '/kh/api/*', '/kh/internal/*', '/kh/sso',
+      '/nhansu/api/*', '/nhansu/internal/*', '/nhansu/sso',
+      '/nv/api/*',
       '/tong-kho', '/tong-kho/*',
       '/order', '/order/*',
     ],
@@ -188,6 +187,33 @@ export function buildAll() {
       '/order/assets/*', '/order/fonts/*', '/order/vendor/*', '/order/img/*', '/order/*.png', '/order/*.webmanifest', '/order/sw.js',
     ],
   }, null, 2), 'utf8');
+
+  // Cloudflare Pages _headers KHÔNG hỗ trợ wildcard ở giữa (/*/assets/*),
+  // nên sinh rõ từng prefix /<dir>/... để asset có hash được cache 1 năm immutable.
+  const perPrefixHeaders = TARGETS.map(t => `/${t.dir}/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/${t.dir}/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+/${t.dir}/vendor/*
+  Cache-Control: public, max-age=2592000
+/${t.dir}/img/*
+  Cache-Control: public, max-age=2592000
+/${t.dir}/audio/*
+  Cache-Control: public, max-age=2592000
+/${t.dir}/logo.png
+  Cache-Control: public, max-age=2592000
+/${t.dir}/favicon.svg
+  Cache-Control: public, max-age=2592000
+/${t.dir}/apple-touch-icon.png
+  Cache-Control: public, max-age=2592000
+/${t.dir}/icon-*.png
+  Cache-Control: public, max-age=2592000
+/${t.dir}/sw.js
+  Cache-Control: no-cache
+/${t.dir}/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+/${t.dir}/
+  Cache-Control: public, max-age=0, must-revalidate`).join('\n');
 
   writeFileSync(join(DIST, '_headers'), `/*
   X-Robots-Tag: noindex, nofollow
@@ -204,29 +230,12 @@ export function buildAll() {
 /tong-kho/*
   ! Permissions-Policy
   Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=()
-/*/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-/*/fonts/*
-  Cache-Control: public, max-age=31536000, immutable
-/*/vendor/*
-  Cache-Control: public, max-age=2592000
-/*/img/*
-  Cache-Control: public, max-age=2592000
-/*/audio/*
-  Cache-Control: public, max-age=2592000
-/*/*.png
-  Cache-Control: public, max-age=2592000
-/*/*.svg
-  Cache-Control: public, max-age=2592000
-/*/sw.js
-  Cache-Control: no-cache
-/*/*.html
-  Cache-Control: public, max-age=0, must-revalidate
-/*/
-  Cache-Control: public, max-age=0, must-revalidate
+${perPrefixHeaders}
 `, 'utf8');
 
-  const projectName = process.env.CF_PAGES_PROJECT_NAME || 'kengbbq-tong';
+  const cfHost = (process.env.CF_PAGES_URL || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const hostMatch = /\.([a-z0-9-]+)\.pages\.dev$/i.exec(cfHost);
+  const projectName = process.env.CF_PAGES_PROJECT_NAME || hostMatch?.[1] || 'kengbbq';
   writeFileSync(resolve(__dirname, 'wrangler.toml'), `# Tạo tự động bởi build.mjs (không sửa tay, không đưa lên GitHub)
 name = "${projectName}"
 pages_build_output_dir = "dist"

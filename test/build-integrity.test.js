@@ -70,12 +70,19 @@ test('9 PWA manifest có id/scope/start_url độc lập và icon tồn tại', 
   }
 });
 
-test('_headers bật geolocation=(self) cho nhansu/nv và camera=(self) cho tong-kho', () => {
+test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kho và cache immutable rõ từng prefix', () => {
   const headers = readFileSync(join(DIST, '_headers'), 'utf8');
   assert.match(headers, /\/nhansu\/\*[\s\S]*?geolocation=\(self\)/);
   assert.match(headers, /\/nv\/\*[\s\S]*?geolocation=\(self\)/);
   assert.match(headers, /\/tong-kho\/\*[\s\S]*?camera=\(self\)/);
-  assert.ok(existsSync(join(DIST, '_routes.json')));
+  assert.ok(!/^\/\*\//m.test(headers), 'Không được dùng wildcard giữa đường dẫn /*/ trong _headers');
+  assert.match(headers, /\/tc\/assets\/\*[\s\S]*?max-age=31536000, immutable/);
+  assert.match(headers, /\/tong\/fonts\/\*[\s\S]*?max-age=31536000, immutable/);
+  const routes = JSON.parse(readFileSync(join(DIST, '_routes.json'), 'utf8'));
+  for (const staticPath of ['/', '/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv']) {
+    assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
+  }
+  assert.ok(existsSync(join(DIST, '_redirects')));
   assert.ok(existsSync(join(DIST, 'robots.txt')));
 });
 
