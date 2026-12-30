@@ -10,6 +10,14 @@ import { CALL_TYPES, CALL_TYPE_LABELS, KDS_STATUS_LABELS } from '../shared/modif
 const root = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtVnd = n => `${Math.round(Number(n) || 0).toLocaleString('vi-VN')}đ`;
+const fmtCompactVnd = n => {
+  const v = Math.round(Number(n) || 0);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(v % 100_000 === 0 ? 1 : 2).replace(/\.0$/, '').replace('.', ',')}tr`;
+  if (v >= 1_000) return `${Math.round(v / 1000)}k`;
+  return `${v}đ`;
+};
+const isSpicyDish = it => /cay|thái|kim ?chi|tomyum|sốt thái|sa tế|muối ớt/i.test(`${it.name} ${it.description}`);
+const chiliSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M16 3c0 2-1.5 3-3 3 0-1.5 1-3 3-3ZM14 7c3.5 0 6 2.8 5.2 6.8-.9 4.5-5.6 8.2-11.2 8.2-1.4 0-2-.8-1.5-1.6 1.7-2.6 3.5-5 4-8.4.3-2.6 1.5-5 3.5-5Z"/></svg>`;
 const fmtTime = iso => {
   if (!iso) return '';
   const d = new Date(iso);
@@ -152,6 +160,7 @@ const state = {
   rating: 0,
   rateComment: '',
   ratedDone: false,
+  cartPopKey: 0,
   busy: false,
 };
 
@@ -236,6 +245,7 @@ function pushCartLine(item, variant, modLabels, qty, note) {
     photo: item.photo, unit_price: Number(variant.price_vnd) || 0, mod_price: modPrice,
     modifiers: modLabels, qty, note: note.trim(), upsell_slugs: item.upsell_slugs || [],
   });
+  state.cartPopKey++;
 }
 
 function incOneQuick(item) {
@@ -410,8 +420,8 @@ function renderHeader(titleMode) {
 function renderCategoriesHub() {
   const chef = state.menu.items.find(it => it.slug === 'combo-359k') || state.menu.items.find(it => it.slug === 'combo-169k') || state.menu.items[0];
   const chefPrice = chef ? Math.min(...chef.variants.map(v => v.price_vnd)) : 0;
-  return `<div class="fd-hub">
-    ${chef ? `<button class="fd-chef-card" data-open-chef="${chef.id}">
+  return `<div class="fd-hub fd-enter">
+    ${chef ? `<button class="fd-chef-card fd-shimmer" data-open-chef="${chef.id}">
       ${chef.photo ? `<img src="${esc(chef.photo)}" alt="${esc(chef.name)}">` : ''}
       <div class="fd-chef-scrim"></div>
       <div class="fd-chef-body">
@@ -427,11 +437,11 @@ function renderCategoriesHub() {
       <h2>${t('categories')}</h2>
       <span class="fd-dishes-count">${state.menu.items.length} ${t('dishes')}</span>
     </div>
-    <div class="fd-cat-grid">
-      ${state.menu.categories.map(c => {
+    <div class="fd-bento">
+      ${state.menu.categories.map((c, idx) => {
         const cnt = state.menu.items.filter(it => it.category_id === c.id).length;
         const photo = CAT_PHOTOS[c.slug] || '';
-        return `<button class="fd-cat-card" data-open-cat="${esc(c.slug)}">
+        return `<button class="fd-cat-card fd-shimmer ${idx === 0 ? 'span2' : ''}" data-open-cat="${esc(c.slug)}">
           ${photo ? `<img src="${photo}" alt="${esc(catLabel(c))}" loading="eager">` : ''}
           <div class="fd-cat-scrim"></div>
           <div class="fd-cat-body">
@@ -448,18 +458,46 @@ function renderDishesScreen() {
   const list = currentDishList();
   const q = state.search.trim();
   const curCat = state.menu.categories.find(c => c.slug === state.activeCatSlug);
+  const useSpotlight = !q && state.viewMode === 'grid' && list.length >= 3;
   const itemsHtml = state.viewMode === 'grid'
-    ? `<div class="fd-grid">${list.map(it => {
+    ? `<div class="fd-grid">${list.map((it, idx) => {
         const minP = Math.min(...it.variants.map(v => v.price_vnd));
+        const spicy = isSpicyDish(it);
+        if (useSpotlight && idx === 0) {
+          return `<article class="fd-spot ${it.in_stock ? '' : 'oos'}" data-open-dish="${it.id}">
+            <div class="fd-spot-img fd-shimmer">
+              ${it.photo ? `<img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="eager">` : ''}
+              ${it.in_stock ? '' : `<div class="fd-oos-ov">${t('soldOut')}</div>`}
+              <div class="fd-float-act">${renderCardAction(it)}</div>
+            </div>
+            <div class="fd-spot-body">
+              <div>
+                <div class="fd-eyebrow">${esc(it.badge || 'SIGNATURE')}</div>
+                <div class="fd-spot-name">${esc(it.name)}</div>
+                ${it.description ? `<p class="fd-spot-desc">${esc(it.description)}</p>` : ''}
+              </div>
+              <div class="fd-spot-foot">
+                <span class="fd-price" style="font-size:17px">${fmtVnd(minP)}</span>
+                <span class="fd-gmeta">${spicy ? `<span class="fd-spice">${chiliSvg}</span>` : ''}${I.clock} ${prepTimeOf(it)}</span>
+              </div>
+            </div>
+          </article>`;
+        }
         return `<article class="fd-gcard ${it.in_stock ? '' : 'oos'}" data-open-dish="${it.id}">
-          <div class="fd-gimg-wrap">
+          <div class="fd-gimg-wrap fd-shimmer">
             ${it.photo ? `<img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="lazy">` : ''}
-            ${it.badge ? `<span class="fd-gbadge">${esc(it.badge)}</span>` : ''}
             ${it.in_stock ? '' : `<div class="fd-oos-ov">${t('soldOut')}</div>`}
+            <div class="fd-float-act">${renderCardAction(it)}</div>
           </div>
           <div class="fd-gbody">
-            <div><div class="fd-gname">${esc(it.name)}</div><div class="fd-gmeta">${I.clock} ${prepTimeOf(it)}</div></div>
-            <div class="fd-gfoot"><span class="fd-price">${fmtVnd(minP)}</span>${renderCardAction(it)}</div>
+            <div>
+              ${it.badge ? `<div class="fd-geyebrow">${esc(it.badge)}</div>` : ''}
+              <div class="fd-gname">${esc(it.name)}</div>
+            </div>
+            <div class="fd-gmeta-row">
+              <span class="fd-price">${fmtVnd(minP)}</span>
+              <span class="fd-gmeta">${spicy ? `<span class="fd-spice">${chiliSvg}</span>` : ''}${I.clock} ${prepTimeOf(it)}</span>
+            </div>
           </div>
         </article>`;
       }).join('')}</div>`
@@ -467,11 +505,12 @@ function renderDishesScreen() {
         const minP = Math.min(...it.variants.map(v => v.price_vnd));
         return `<article class="fd-lrow ${it.in_stock ? '' : 'oos'}" data-open-dish="${it.id}">
           <div class="fd-lbody">
+            ${it.badge ? `<div class="fd-geyebrow" style="margin-bottom:2px">${esc(it.badge)}</div>` : ''}
             <div class="fd-lname">${esc(it.name)}</div>
             ${it.description ? `<div class="fd-ldesc">${esc(it.description)}</div>` : ''}
             <div class="fd-lfoot"><span class="fd-price">${fmtVnd(minP)}${it.variants.length > 1 ? '+' : ''}</span>${renderCardAction(it)}</div>
           </div>
-          <div class="fd-limg-wrap">
+          <div class="fd-limg-wrap fd-shimmer">
             ${it.photo ? `<img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="lazy">` : ''}
             ${it.in_stock ? '' : `<div class="fd-oos-ov">${t('soldOut')}</div>`}
           </div>
@@ -481,7 +520,7 @@ function renderDishesScreen() {
   return `${!q ? `<nav class="fd-tabs">
     ${state.menu.categories.map(c => `<button class="fd-tab ${c.slug === state.activeCatSlug ? 'active' : ''}" data-pick-cat="${esc(c.slug)}">${esc(catLabel(c))}</button>`).join('')}
   </nav>` : ''}
-  <div class="fd-dishes-wrap">
+  <div class="fd-dishes-wrap fd-enter">
     <div class="fd-dishes-bar">
       <div class="fd-dishes-count">${q ? `"${esc(q)}" · ` : (curCat ? `${esc(catLabel(curCat))} · ` : '')}${list.length} ${t('dishes')}</div>
       <div class="fd-view-tog">
@@ -581,6 +620,7 @@ function renderDishModal() {
           <div class="fd-dish-price-row">
             <span class="fd-dish-price">${fmtVnd(v?.price_vnd || 0)}</span>
             <div class="fd-dish-tags">
+              ${isSpicyDish(item) ? `<span class="fd-dtag" style="color:#F87171">${chiliSvg} Cay</span>` : ''}
               <span class="fd-dtag">${I.clock} ${prepTimeOf(item)}</span>
               ${item.is_combo ? '<span class="fd-dtag">Combo</span>' : ''}
             </div>
@@ -679,13 +719,14 @@ function renderSheets() {
 }
 
 function renderDock() {
-  const { count } = cartSummary();
+  const { count, total } = cartSummary();
   const oc = orderedCount();
+  const cartLabel = count ? fmtCompactVnd(total) : t('cartDock');
   return `<nav class="fd-dock"><div class="fd-dock-inner">
     <button class="fd-dock-btn ${state.screen === 'categories' || state.screen === 'dishes' ? 'active' : ''}" data-go-screen="categories"><span class="ico">${I.menu}</span>${t('menuDock')}</button>
     <button class="fd-dock-btn ${state.screen === 'orders' ? 'active' : ''}" data-go-screen="orders"><span class="ico">${I.orders}</span>${t('ordered')}${oc ? `<span class="fd-dock-badge">${oc}</span>` : ''}</button>
     <button class="fd-dock-btn" data-open-sheet="call"><span class="ico">${I.bell}</span>${t('callDock')}</button>
-    <button class="fd-dock-btn ${count ? 'cart-hot' : ''}" data-open-sheet="cart"><span class="ico">${I.bag}</span>${t('cartDock')}${count ? `<span class="fd-dock-badge">${count}</span>` : ''}</button>
+    <button class="fd-dock-btn ${count ? 'cart-hot pulse' : ''}" data-pop="${state.cartPopKey}" data-open-sheet="cart"><span class="ico">${I.bag}</span>${cartLabel}${count ? `<span class="fd-dock-badge">${count}</span>` : ''}</button>
   </div></nav>`;
 }
 

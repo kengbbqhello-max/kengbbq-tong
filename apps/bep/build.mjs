@@ -63,7 +63,7 @@ const manifest = {
 };
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2), 'utf8');
 
-const swCode = `const C='keng-${mode}-v3';
+const swCode = `const C='keng-${mode}-v5';
 const isHtml=r=>(r.headers.get('content-type')||'').includes('text/html');
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('keng-${mode}-')&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
@@ -73,13 +73,17 @@ self.addEventListener('fetch',e=>{
   if(p.includes('/api/'))return;
   if(r.mode==='navigate'){
     e.respondWith(caches.open(C).then(async ca=>{
-      const hit=(await ca.match(r))||(await ca.match('/'));
-      const net=fetch(r,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected&&isHtml(res))ca.put('/',res.clone());return res;}).catch(()=>hit);
-      return hit||net;
+      try{
+        const res=await fetch(r,{cache:'no-cache'});
+        if(res.ok&&res.type==='basic'&&!res.redirected&&isHtml(res))ca.put('/',res.clone());
+        return res;
+      }catch{
+        return (await ca.match(r))||(await ca.match('/'));
+      }
     }));
     return;
   }
-  if(p.includes('/assets/')||p.includes('/img/')||p.startsWith('/fonts/')){
+  if(p.includes('/assets/')||p.includes('/img/')||p.includes('/fonts/')){
     e.respondWith(caches.open(C).then(async ca=>{
       const hit=await ca.match(r);if(hit)return hit;
       const res=await fetch(r);if(res.ok&&res.type==='basic')ca.put(r,res.clone());return res;
@@ -90,6 +94,9 @@ writeFileSync(join(DIST, 'sw.js'), swCode, 'utf8');
 
 if (mode === 'menu' && existsSync(join(__dirname, 'public/img'))) {
   cpSync(join(__dirname, 'public/img'), join(DIST, 'img'), { recursive: true });
+}
+if (mode === 'menu' && existsSync(join(__dirname, 'public/fonts'))) {
+  cpSync(join(__dirname, 'public/fonts'), join(DIST, 'fonts'), { recursive: true });
 }
 
 const html = `<!doctype html>
@@ -104,6 +111,7 @@ const html = `<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+${mode === 'menu' ? '<link rel="preload" href="/fonts/playfair-display-vietnamese-wght-normal.woff2" as="font" type="font/woff2" crossorigin>\n<link rel="preload" href="/fonts/playfair-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>' : ''}
 <link rel="stylesheet" href="/assets/${cssName}">
 </head>
 <body>
