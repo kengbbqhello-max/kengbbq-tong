@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/nv.css">
 </head>
 <body>
+<script>(()=>{try{if(!sessionStorage.getItem('me:v1'))window.__meP=fetch('/api/auth/session',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);}catch{}})();</script>
 <main id="view" aria-live="polite"></main>
 <script type="module" src="/app.js"></script>
 </body>

@@ -33,7 +33,8 @@ test('dist/ chứa đủ 8 phân hệ và mọi HTML đều có prefix + asset t
     for (const hf of htmlFiles) {
       const html = readFileSync(join(sub, hf), 'utf8');
       assert.ok(html.includes(`const B=${JSON.stringify(t.prefix)}`) && html.includes('__KENG_BASE=B'), `Thiếu shim __KENG_BASE trong ${t.dir}/${hf}`);
-      assert.ok(!/(?:href|src)="\/(?:assets|fonts|vendor|img)\//.test(html), `Còn đường dẫn chưa prefix trong ${t.dir}/${hf}`);
+      assert.ok(!/(?:href|src)="\/(?:assets|vendor|img)\//.test(html), `Còn đường dẫn chưa prefix trong ${t.dir}/${hf}`);
+      assert.ok(!/(?:href|src)="\/fonts\/(?!plus-jakarta-sans-)/.test(html), `Còn font riêng chưa prefix trong ${t.dir}/${hf}`);
       for (const m of html.matchAll(new RegExp(`${t.prefix}/assets/[A-Za-z0-9_.-]+`, 'g'))) {
         assert.ok(existsSync(join(DIST, m[0].slice(1))), `Thiếu asset đích ${m[0]} từ ${t.dir}/${hf}`);
       }
@@ -76,10 +77,19 @@ test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kh
   assert.match(headers, /\/nv\/\*[\s\S]*?geolocation=\(self\)/);
   assert.match(headers, /\/tong-kho\/\*[\s\S]*?camera=\(self\)/);
   assert.ok(!/^\/\*\//m.test(headers), 'Không được dùng wildcard giữa đường dẫn /*/ trong _headers');
+  assert.match(headers, /\/fonts\/\*[\s\S]*?max-age=31536000, immutable/);
   assert.match(headers, /\/tc\/assets\/\*[\s\S]*?max-age=31536000, immutable/);
-  assert.match(headers, /\/tong\/fonts\/\*[\s\S]*?max-age=31536000, immutable/);
+  assert.ok(existsSync(join(DIST, 'fonts/plus-jakarta-sans-vietnamese-wght-normal.woff2')), 'Thiếu font dùng chung dist/fonts/');
+  const khSw = readFileSync(join(DIST, 'kh/sw.js'), 'utf8');
+  assert.ok(khSw.includes('"/kh/favicon.svg"') && !khSw.includes('"/favicon.svg"'), 'kh/sw.js chưa prefix /favicon.svg');
+  assert.ok(!khSw.includes('"/assets/'), 'kh/sw.js còn /assets/ chưa prefix');
+  assert.ok(khSw.includes('hit||net'), 'kh/sw.js phải dùng Stale-While-Revalidate');
+  for (const swPath of ['nhansu/sw.js', 'nv/sw.js']) {
+    const sw = readFileSync(join(DIST, swPath), 'utf8');
+    assert.ok(sw.includes("PFX+'v3-") && sw.includes('hit||net'), `${swPath} phải dùng SWR + v3-`);
+  }
   const routes = JSON.parse(readFileSync(join(DIST, '_routes.json'), 'utf8'));
-  for (const staticPath of ['/', '/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv']) {
+  for (const staticPath of ['/', '/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv', '/tong-kho/*', '/order/*']) {
     assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
   }
   assert.ok(existsSync(join(DIST, '_redirects')));

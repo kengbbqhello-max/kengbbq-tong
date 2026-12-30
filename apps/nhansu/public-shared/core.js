@@ -240,7 +240,9 @@ export async function bootApp(cfg) {
     cachedMe = cleanMe;
     try { sessionStorage.setItem('me:v1', JSON.stringify(cleanMe)); } catch {}
   }
-  const freshP = skipMe ? null : api('/api/auth/session').then(d => {
+  const preMeP = window.__meP;
+  window.__meP = null;
+  const freshP = skipMe ? null : (preMeP ? preMeP.then(d => d ?? api('/api/auth/session')) : api('/api/auth/session')).then(d => {
     if (d?.authenticated) { const { authenticated, ...clean } = d; try { sessionStorage.setItem('me:v1', JSON.stringify(clean)); } catch {} return clean; }
     return d;
   });

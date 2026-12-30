@@ -1191,9 +1191,11 @@ export function initTetAtmosphere() {
     mqSide.addEventListener?.('change', syncSideRope);
   }
 
-  // 4. Fireworks Canvas + Preload Firework MP3 + 3-Depth Tumbling Hoa Mai / Đào
+  // 4. Fireworks Canvas + Lazy Preload Firework MP3 on first user gesture + 3-Depth Tumbling Hoa Mai / Đào
   FW.init();
-  SoundFX.preload();
+  const lazyPreloadAudio = () => SoundFX.preload();
+  document.addEventListener('pointerdown', lazyPreloadAudio, { once: true, passive: true });
+  document.addEventListener('keydown', lazyPreloadAudio, { once: true, passive: true });
   syncMaiPetals(getTetPrefs().maiIntensity);
 
   // 5. Floating Chart Tooltip (safeTop clamp + click bar firework burst)

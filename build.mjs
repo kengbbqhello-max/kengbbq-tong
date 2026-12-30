@@ -27,8 +27,14 @@ function makeShim(prefix) {
 
 function prefixPath(p, prefix) {
   if (!p || !p.startsWith('/') || p.startsWith('//')) return p;
+  if (p.startsWith('/fonts/plus-jakarta-sans-')) return p; // font dùng chung toàn bộ 8 app
   if (p === prefix || p.startsWith(prefix + '/')) return p;
   return p === '/' ? prefix + '/' : prefix + p;
+}
+
+function shareCommonFonts(str, prefix) {
+  const re = new RegExp(`${escRe(prefix)}/fonts/(plus-jakarta-sans-[^"'\\s)]+)`, 'g');
+  return str.replace(re, '/fonts/$1');
 }
 
 function prefixHtml(raw, prefix) {
@@ -74,7 +80,7 @@ function prefixCss(raw, prefix) {
   let css = raw;
   css = css.replace(/url\(\s*(['"]?)\/(fonts|img|audio|vendor|assets)\//gi, `url($1${prefix}/$2/`);
   css = css.replace(/url\(\s*(['"]?)\/(logo\.png|favicon\.svg|apple-touch-icon\.png|icon-[a-z0-9-]+\.png)/gi, `url($1${prefix}/$2`);
-  return css;
+  return shareCommonFonts(css, prefix);
 }
 
 function prefixManifest(raw, prefix, fileName) {
@@ -103,22 +109,45 @@ function prefixManifest(raw, prefix, fileName) {
 
 function prefixSw(raw, prefix) {
   let sw = raw;
-  // Prefix mảng precache P=[...]
-  sw = sw.replace(/\bP=(\[[^\]]*\])/, (_, arrJson) => {
+  // Prefix mảng precache P=[...], AP=[...], KEEP=new Set([...])
+  const mapArr = arrJson => {
     try {
-      const arr = JSON.parse(arrJson).map(u => prefixPath(u, prefix));
-      return `P=${JSON.stringify(arr)}`;
+      return JSON.stringify(JSON.parse(arrJson).map(u => prefixPath(u, prefix)));
     } catch {
-      return `P=${arrJson}`;
+      return arrJson;
     }
-  });
+  };
+  sw = sw.replace(/\b(P|AP)=(\[[^\]]*\])/g, (_, name, arrJson) => `${name}=${mapArr(arrJson)}`);
+  sw = sw.replace(/\bKEEP=new Set\((\[[^\]]*\])\)/g, (_, arrJson) => `KEEP=new Set(${mapArr(arrJson)})`);
   // Prefix các đường dẫn kiểm tra trong sw.js
-  for (const p of ['/api/', '/internal/', '/sso', '/sw.js', '/assets/', '/fonts/', '/vendor/', '/img/', '/audio/']) {
+  for (const p of ['/api/', '/internal/', '/sso', '/sw.js', '/assets/', '/fonts/', '/vendor/', '/img/', '/audio/', '/favicon.svg', '/manifest.webmanifest', '/icon-', '/apple-touch-icon.png']) {
     sw = sw.replace(new RegExp(`'${escRe(p)}'`, 'g'), `'${prefix}${p}'`);
   }
+  sw = sw.replace(/new Request\('\/',/g, `new Request('${prefix}/',`);
+  sw = sw.replace(/\.put\('\/',/g, `.put('${prefix}/',`);
   sw = sw.replace(/match\('\/'\)/g, `match('${prefix}/')`);
   sw = sw.replace(/u==='\/'/g, `u==='${prefix}/'`);
   sw = sw.replace(/pathname==='\/'/g, `pathname==='${prefix}/'`);
+  // Cho phép SW cache font dùng chung /fonts/* ở root
+  sw = sw.replace(
+    `p.startsWith('${prefix}/fonts/')`,
+    `(p.startsWith('${prefix}/fonts/')||p.startsWith('/fonts/'))`,
+  );
+  // Nâng cấp kh/sw.js từ network-first 4s sang Stale-While-Revalidate (mở lại tức thì)
+  if (prefix === '/kh') {
+    sw = sw.replace(
+      /if\(r\.mode==='navigate'\)\{e\.respondWith\(caches\.open\(SHELL\)\.then\(async ca=>\{[\s\S]*?\}\)\);\}/,
+      `if(r.mode==='navigate'){e.respondWith(caches.open(SHELL).then(async ca=>{const hit=(await ca.match(r))||(await ca.match('/kh/'));const net=fetch(r,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected&&isHtml(res))ca.put('/kh/',res.clone());return res;}).catch(()=>hit);return hit||net;}));}`,
+    );
+  }
+  // Nâng cấp nhansu/sw.js & nv/sw.js từ network-first sang Stale-While-Revalidate + bump cache v3
+  if (prefix === '/nhansu' || prefix === '/nv') {
+    sw = sw.replace(/PFX\+'v2-/g, "PFX+'v3-");
+    sw = sw.replace(
+      /if\(r\.mode==='navigate'\)\{e\.respondWith\(caches\.open\(C\)\.then\(async ca=>\{[\s\S]*?\}\)\);\}/,
+      `if(r.mode==='navigate'){e.respondWith(caches.open(C).then(async ca=>{const hit=(await ca.match(r.url))||(await ca.match('${prefix}/'));const net=fetch(r.url,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected)ca.put(r.url,res.clone());return res;}).catch(()=>hit);return hit||net;}));}`,
+    );
+  }
   return sw;
 }
 
@@ -163,8 +192,23 @@ export function buildAll() {
       rmSync(join(outSub, meta), { force: true });
     }
     processSubDist(outSub, t.prefix);
+    // Dọn bản sao font Plus Jakarta Sans trùng lặp trong từng app con (dùng chung dist/fonts/)
+    const subFonts = join(outSub, 'fonts');
+    if (existsSync(subFonts)) {
+      for (const f of readdirSync(subFonts)) {
+        if (f.startsWith('plus-jakarta-sans-')) rmSync(join(subFonts, f), { force: true });
+      }
+    }
     rmSync(join(appDir, 'dist'), { recursive: true, force: true });
     rmSync(join(appDir, 'wrangler.toml'), { force: true });
+  }
+
+  // Tạo thư mục font dùng chung /fonts/ (cache immutable 1 năm cho cả 8 app)
+  const sharedFontsOut = join(DIST, 'fonts');
+  mkdirSync(sharedFontsOut, { recursive: true });
+  const srcFonts = resolve(__dirname, 'apps', 'tong', 'public', 'fonts');
+  for (const f of readdirSync(srcFonts)) {
+    if (f.startsWith('plus-jakarta-sans-')) cpSync(join(srcFonts, f), join(sharedFontsOut, f));
   }
 
   // Root Cloudflare Pages files
@@ -179,13 +223,10 @@ export function buildAll() {
       '/kh/api/*', '/kh/internal/*', '/kh/sso',
       '/nhansu/api/*', '/nhansu/internal/*', '/nhansu/sso',
       '/nv/api/*',
-      '/tong-kho', '/tong-kho/*',
-      '/order', '/order/*',
+      '/tong-kho/api/*', '/tong-kho/internal/*', '/tong-kho/sso',
+      '/order/api/*',
     ],
-    exclude: [
-      '/tong-kho/assets/*', '/tong-kho/fonts/*', '/tong-kho/vendor/*', '/tong-kho/img/*', '/tong-kho/*.png', '/tong-kho/*.webmanifest', '/tong-kho/sw.js',
-      '/order/assets/*', '/order/fonts/*', '/order/vendor/*', '/order/img/*', '/order/*.png', '/order/*.webmanifest', '/order/sw.js',
-    ],
+    exclude: [],
   }, null, 2), 'utf8');
 
   // Cloudflare Pages _headers KHÔNG hỗ trợ wildcard ở giữa (/*/assets/*),
@@ -230,6 +271,8 @@ export function buildAll() {
 /tong-kho/*
   ! Permissions-Policy
   Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=()
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
 ${perPrefixHeaders}
 `, 'utf8');
 
