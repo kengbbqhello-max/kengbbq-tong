@@ -43,8 +43,8 @@ const cssName = `${mode}-${hash8(cssBytes)}.css`;
 writeFileSync(join(DIST, 'assets', cssName), cssBytes);
 
 const title = mode === 'menu' ? 'Kẻng BBQ — Thực đơn & Đặt món' : 'Kẻng BBQ — Duyệt đơn, Bếp KDS & BOM';
-const themeColor = mode === 'menu' ? '#D9531E' : '#1C1917';
-const bgColor = mode === 'menu' ? '#FAF6F1' : '#141210';
+const themeColor = mode === 'menu' ? '#0E0D0C' : '#1C1917';
+const bgColor = mode === 'menu' ? '#0E0D0C' : '#141210';
 const shortName = mode === 'menu' ? 'Kẻng Menu' : 'Kẻng Bếp';
 
 const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="${themeColor}"/><path d="M64 26L98 92H30L64 26Z" fill="none" stroke="#FAF6F1" stroke-width="7" stroke-linejoin="round"/><path d="M64 52c8 10 12 18 12 24a12 12 0 1 1-24 0c0-6 4-14 12-24Z" fill="#FAF6F1"/></svg>`;
@@ -63,7 +63,7 @@ const manifest = {
 };
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2), 'utf8');
 
-const swCode = `const C='keng-${mode}-v2';
+const swCode = `const C='keng-${mode}-v3';
 const isHtml=r=>(r.headers.get('content-type')||'').includes('text/html');
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('keng-${mode}-')&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
