@@ -165,3 +165,13 @@ test('overview trả về all_tables cho Sơ đồ bàn và batch-status cập n
   const pRow = await db.get('SELECT kds_status FROM bep_order_items WHERE id = ?', parentId);
   assert.equal(pRow.kds_status, 'dang_lam');
 });
+
+test('đánh giá 5 sao tại bàn (bep_feedback) chấp nhận 1–5 và chặn ngoài phạm vi', async () => {
+  const bad = await req('POST', '/menu/api/table/cn1-b01/feedback', { body: { rating: 6, comment: 'invalid' } });
+  assert.equal(bad.status, 400);
+  const ok = await req('POST', '/menu/api/table/cn1-b01/feedback', { body: { rating: 5, comment: 'Nướng ngon, đổi vỉ nhanh!' } });
+  assert.equal(ok.status, 201);
+  const d = await ok.json();
+  assert.equal(d.feedback.rating, 5);
+  assert.equal(d.feedback.comment, 'Nướng ngon, đổi vỉ nhanh!');
+});

@@ -371,6 +371,30 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
       return json({ call: created }, 201);
     }
 
+    // POST /api/table/:qrToken/feedback (Đánh giá 5 sao kiểu FineDine / Hayde)
+    m = /^\/api\/table\/([^/]+)\/feedback$/.exec(path);
+    if (method === 'POST' && m) {
+      const qrToken = decodeURIComponent(m[1]);
+      const table = await db.get('SELECT * FROM bep_tables WHERE qr_token = ? AND active = true', qrToken);
+      if (!table) throw new HttpError(404, 'Mã QR bàn không hợp lệ');
+      const body = await readJson(req);
+      const rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        throw new HttpError(400, 'Số sao đánh giá phải từ 1 đến 5');
+      }
+      const comment = optStr(body.comment, 400);
+      const activeSession = await db.get(
+        `SELECT id FROM bep_table_sessions WHERE table_id = ? AND status IN ('open','payment_requested') ORDER BY id DESC LIMIT 1`,
+        table.id,
+      );
+      const id = await db.insert(
+        `INSERT INTO bep_feedback (session_id, branch_id, table_id, rating, comment)
+         VALUES (?, ?, ?, ?, ?)`,
+        activeSession?.id || null, table.branch_id, table.id, rating, comment,
+      );
+      return json({ feedback: await db.get('SELECT * FROM bep_feedback WHERE id = ?', id) }, 201);
+    }
+
     throw new HttpError(404, 'Không tìm thấy API');
   }
 
