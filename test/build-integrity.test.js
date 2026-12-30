@@ -93,9 +93,10 @@ test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kh
     assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
   }
   const redirects = readFileSync(join(DIST, '_redirects'), 'utf8');
-  for (const rule of ['/tong/dashboard /_spa/tong-dash/ 200', '/tong/* /_spa/tong/ 200', '/tc/* /_spa/tc/ 200', '/kk/* /_spa/kk/ 200', '/kh/* /_spa/kh/ 200', '/nhansu/* /_spa/nhansu/ 200', '/nv/* /_spa/nv/ 200']) {
+  for (const rule of ['/tong/dashboard /_spa/tong-dash/ 200', '/tong/chi-nhanh /_spa/tong/ 200', '/tc/doanh-thu /_spa/tc/ 200', '/kk/ton-kho /_spa/kk/ 200', '/kh/booking /_spa/kh/ 200', '/nhansu/bang-cong /_spa/nhansu/ 200', '/nv/lich-ca /_spa/nv/ 200']) {
     assert.ok(redirects.includes(rule), `Thiếu SPA fallback rule: ${rule}`);
   }
+  assert.ok(!/^\/(tong|tc|kk|kh|nhansu|nv)\/\*/m.test(redirects), 'Không dùng wildcard /* đè lên file tĩnh');
   for (const sd of ['tong', 'tong-dash', 'tc', 'kk', 'kh', 'nhansu', 'nv']) {
     assert.ok(existsSync(join(DIST, '_spa', sd, 'index.html')), `Thiếu dist/_spa/${sd}/index.html`);
   }

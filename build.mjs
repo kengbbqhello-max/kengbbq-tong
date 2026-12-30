@@ -248,17 +248,28 @@ export function buildAll() {
   mkdirSync(join(spaDir, 'tong-dash'), { recursive: true });
   cpSync(join(DIST, 'tong', 'dashboard.html'), join(spaDir, 'tong-dash', 'index.html'));
 
+  // Danh sách chính xác mọi Clean URL route của 6 SPA app (KHÔNG dùng wildcard /tong/* để khỏi đè file tĩnh .webmanifest, .js, .svg...)
+  const SPA_ROUTES = {
+    tong: ['trang', 'chi-nhanh', 'tai-khoan', 'quan-ly-cn', 'quan-tri', 'sao-luu'],
+    tc: ['tong-quan', 'doanh-thu', 'chi-phi', 'chi-tieu', 'tien-mat-ck', 'bao-cao', 'so-du', 'phan-quyen'],
+    kk: ['tong-quan', 'nhap-hang', 'can-nhap', 'kiem-kho', 'huy-hang', 'ton-kho', 'xuat-dung', 'san-pham', 'ton-dau', 'lich-su', 'kiem-ton'],
+    kh: ['tong-quan', 'booking', 'feedback', 'thong-ke', 'cai-dat'],
+    nhansu: ['tong-quan', 'duyet', 'xep-ca', 'bang-cong', 'bang-luong', 'nhan-vien', 'danh-gia', 'feedback-khach', 'gop-y', 'ca', 'cai-dat'],
+    nv: ['trang-chu', 'dang-ky-ca', 'lich-ca', 'xin-duyet', 'danh-gia', 'feedback-khach', 'danh-gia-nhan-su', 'booking', 'gop-y'],
+  };
+  const redirectLines = [
+    '/ /tong/ 302',
+    '/tong/dashboard /_spa/tong-dash/ 200',
+  ];
+  for (const [spa, routes] of Object.entries(SPA_ROUTES)) {
+    for (const r of routes) {
+      redirectLines.push(`/${spa}/${r} /_spa/${spa}/ 200`);
+    }
+  }
+
   // Root Cloudflare Pages files
   writeFileSync(join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
-  writeFileSync(join(DIST, '_redirects'), `/ /tong/ 302
-/tong/dashboard /_spa/tong-dash/ 200
-/tong/* /_spa/tong/ 200
-/tc/* /_spa/tc/ 200
-/kk/* /_spa/kk/ 200
-/kh/* /_spa/kh/ 200
-/nhansu/* /_spa/nhansu/ 200
-/nv/* /_spa/nv/ 200
-`, 'utf8');
+  writeFileSync(join(DIST, '_redirects'), redirectLines.join('\n') + '\n', 'utf8');
   writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
     version: 1,
     include: [
