@@ -214,48 +214,46 @@ a { color: inherit; text-decoration: none; }
 .fd-search-in:focus { border-color: var(--gold); }
 
 /* =====================================================================
-   SCREEN 2: FineDine Editorial Showcase Rail + Unobstructed Gallery
+   SCREEN 2: FineDine Luxury Full-Bleed Bento Categories Hub
    ===================================================================== */
 .fd-enter { animation: fdEnter .22s ease-out both; }
 .fd-hub { padding: 14px 16px 20px; }
 .fd-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); }
 
-/* Horizontal Editorial Showcase Rail */
-.fd-rail {
-  display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory;
-  margin: 0 -16px 22px; padding: 0 16px 4px; scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+/* Single Full-Width Chef's Selection Hero Card */
+.fd-chef-card {
+  position: relative; width: 100%; aspect-ratio: 16 / 10; border-radius: 20px;
+  overflow: hidden; background: #151311;
+  border: 1px solid var(--line-gold); box-shadow: var(--card-shadow);
+  display: flex; align-items: flex-end; text-align: left; margin-bottom: 22px;
+  transition: transform .15s ease;
 }
-.fd-rail::-webkit-scrollbar { display: none; }
-.fd-hero-card {
-  position: relative; flex: 0 0 86%; scroll-snap-align: start;
-  aspect-ratio: 16 / 10.5; border-radius: 20px; overflow: hidden;
-  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--card-shadow);
-  display: flex; align-items: flex-end; text-align: left;
-  transition: transform .14s ease;
+.fd-chef-card:active { transform: scale(.985); }
+@media (min-width: 780px) { .fd-chef-card { aspect-ratio: 21 / 8; } }
+.fd-chef-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scale(1.07); }
+.fd-chef-scrim {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,9,8,.18) 0%, rgba(10,9,8,.05) 36%, rgba(10,9,8,.68) 72%, rgba(10,9,8,.96) 100%);
 }
-.fd-hero-card:active { transform: scale(.985); }
-@media (min-width: 780px) {
-  .fd-rail { margin: 0 0 24px; padding: 0 0 4px; overflow-x: visible; }
-  .fd-hero-card { flex: 0 0 calc(33.333% - 8px); aspect-ratio: 16 / 11; }
-}
-.fd-hero-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scale(1.07); }
-.fd-hero-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,9,8,.16) 0%, rgba(10,9,8,.04) 38%, rgba(10,9,8,.68) 74%, rgba(10,9,8,.95) 100%); }
-.fd-hero-tag {
+.fd-chef-tag {
   position: absolute; top: 12px; left: 12px; z-index: 2;
   padding: 4px 10px; border-radius: 999px;
-  background: rgba(12,10,9,.64); border: 1px solid rgba(223,181,125,.35);
+  background: rgba(12,10,9,.64); border: 1px solid rgba(223,181,125,.38);
   color: #F5DEB7; font-size: 9.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-.fd-hero-body { position: relative; z-index: 2; width: 100%; padding: 14px 16px; color: #F7F3EC; }
-.fd-hero-title { font-family: var(--serif); font-size: 24px; font-weight: 500; line-height: 1.16; margin: 0 0 6px; letter-spacing: -.01em; }
-.fd-hero-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.fd-hero-sub { font-size: 12px; color: rgba(247,243,236,.78); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-hero-price {
-  padding: 4px 10px; border-radius: 999px;
+.fd-chef-body { position: relative; z-index: 2; padding: 15px 16px; width: 100%; color: #F7F3EC; }
+.fd-chef-title {
+  font-family: var(--serif); font-size: 27px; font-weight: 500;
+  margin: 0 0 6px; line-height: 1.12; letter-spacing: -.01em;
+  text-shadow: 0 2px 12px rgba(0,0,0,.6);
+}
+.fd-chef-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.fd-chef-meta { font-size: 12.5px; font-weight: 500; color: rgba(247,243,236,.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-chef-price {
+  padding: 4px 11px; border-radius: 999px;
   background: linear-gradient(135deg, #F3D7AB, #DFB57D); color: #12100E;
-  font-size: 12px; font-weight: 800; white-space: nowrap; flex-shrink: 0;
+  font-size: 12.5px; font-weight: 800; white-space: nowrap; flex-shrink: 0;
 }
 
 .fd-hub-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 12px; }
@@ -267,37 +265,40 @@ a { color: inherit; text-decoration: none; }
   color: var(--muted); white-space: nowrap; flex-shrink: 0;
 }
 
-/* Featured Horizontal Split Card for Combo & Set */
-.fd-combo-split {
-  width: 100%; display: grid; grid-template-columns: 45% 55%;
-  border-radius: 18px; overflow: hidden; background: var(--surface);
-  border: 1px solid var(--line-gold); box-shadow: var(--card-shadow);
-  text-align: left; margin-bottom: 12px; transition: transform .14s ease;
+/* Bento Grid: Combo & Set spans 2 cols, remaining 8 in 2-col (4-col tablet) */
+.fd-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+@media (min-width: 820px) { .fd-bento { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } }
+.fd-cat-card {
+  position: relative; width: 100%; aspect-ratio: 4 / 3.15; border-radius: 17px;
+  overflow: hidden; background: #151311;
+  border: 1px solid rgba(255, 248, 238, 0.09); box-shadow: var(--card-shadow);
+  display: flex; align-items: flex-end; text-align: left; transition: transform .14s ease;
 }
-.fd-combo-split:active { transform: scale(.985); }
-.fd-combo-photo { position: relative; min-height: 126px; overflow: hidden; }
-.fd-combo-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scale(1.08); display: block; }
-.fd-combo-body { padding: 13px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; }
-.fd-combo-title { font-family: var(--serif); font-size: 20px; font-weight: 500; color: var(--ink); line-height: 1.18; margin: 2px 0 0; }
-.fd-combo-desc { font-size: 11.5px; color: var(--muted); line-height: 1.38; margin: 4px 0 0; }
-.fd-combo-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 700; color: var(--gold); margin-top: 2px; }
-
-/* Clean 2-Column Unobstructed Photo Gallery Grid (4-col tablet) */
-.fd-cat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
-@media (min-width: 820px) { .fd-cat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } }
-.fd-cat-tile {
-  display: flex; flex-direction: column; width: 100%;
-  border-radius: 16px; overflow: hidden; background: var(--surface);
-  border: 1px solid var(--line); box-shadow: var(--card-shadow);
-  text-align: left; transition: transform .14s ease;
+.fd-cat-card.span2 { grid-column: span 2; aspect-ratio: auto; height: 152px; border-color: var(--line-gold); }
+@media (min-width: 820px) { .fd-cat-card.span2 { grid-column: span 2; aspect-ratio: auto; height: 100%; min-height: 172px; } }
+.fd-cat-card:active { transform: scale(.98); }
+.fd-cat-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scale(1.07); }
+.fd-cat-card.span2 img { object-position: center 55%; }
+.fd-cat-scrim {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,9,8,.02) 0%, rgba(10,9,8,.14) 40%, rgba(10,9,8,.72) 72%, rgba(10,9,8,.96) 100%);
 }
-.fd-cat-tile:active { transform: scale(.98); }
-.fd-cat-photo { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; }
-.fd-cat-photo img { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.07); }
-.fd-cat-cap { padding: 10px 12px 11px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.fd-cat-title { font-family: var(--sans); font-size: 14.5px; font-weight: 700; color: var(--ink); line-height: 1.26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-cat-sub { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 600; color: var(--muted); }
-.fd-cat-arr { color: var(--gold); font-size: 15px; line-height: 1; font-weight: 700; }
+.fd-cat-body {
+  position: relative; z-index: 2; padding: 12px 13px; width: 100%; color: #F7F3EC;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.fd-cat-card.span2 .fd-cat-body { padding: 14px 16px; }
+.fd-cat-name {
+  font-family: var(--serif); font-size: 18.5px; font-weight: 500; line-height: 1.18;
+  letter-spacing: -.005em; text-shadow: 0 2px 10px rgba(0,0,0,.65);
+}
+.fd-cat-card.span2 .fd-cat-name { font-size: 25px; }
+.fd-cat-count {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase;
+  color: #DFB57D; font-weight: 700; text-shadow: 0 1px 6px rgba(0,0,0,.7);
+}
+.fd-cat-arr { font-size: 15px; line-height: 1; color: #F5DEB7; font-weight: 500; }
 
 /* =====================================================================
    SCREEN 3: Underlined Gold Tabs + Magazine Spotlight + Borderless Grid

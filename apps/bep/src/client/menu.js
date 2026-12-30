@@ -36,8 +36,6 @@ const CAT_PHOTOS = {
   'do-uong': '/menu/img/menu/cat-do-uong.webp',
 };
 
-const SHOWCASE_SLUGS = ['combo-359k', 'bo-cuon-nam-kim-cham-sot-keng', 'combo-3-4-nguoi'];
-
 const I = {
   search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
   sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
@@ -66,9 +64,6 @@ const I18N = {
     tagline: 'Thực đơn điện tử tinh tuyển — chạm để khám phá hương vị & gọi món ngay tại bàn.',
     viewMenu: 'Xem thực đơn', callStaff: 'Gọi nhân viên', ordered: 'Đã gọi', rate: 'Đánh giá',
     chefPick: "Chef's Selection", explore: 'Khám phá ›', categories: 'Danh mục',
-    groupEyebrow: 'Tiết kiệm nhóm', comboSub: 'Nhóm 2–6 khách · Trọn bàn',
-    showcaseTags: ["Chef's Selection", 'Bán chạy nhất', 'Được yêu thích'],
-    allDishesCount: 'món',
     backCats: 'Danh mục', menuDock: 'Thực đơn', callDock: 'Gọi NV', cartDock: 'Giỏ hàng',
     searchPh: 'Tìm món nướng, lẩu, combo...', dishes: 'món', chooseSize: 'Chọn size',
     soldOut: 'Tạm hết', addToOrder: 'Thêm vào đơn', noteLabel: 'Ghi chú cho bếp',
@@ -87,9 +82,6 @@ const I18N = {
     tagline: 'Curated digital dining — explore dishes visually and order right from your table.',
     viewMenu: 'View Menu', callStaff: 'Call Staff', ordered: 'Orders', rate: 'Rate Us',
     chefPick: "Chef's Selection", explore: 'Explore ›', categories: 'Categories',
-    groupEyebrow: 'Group Sets', comboSub: '2–6 guests · Complete feast',
-    showcaseTags: ["Chef's Selection", 'Best Seller', 'Crowd Favorite'],
-    allDishesCount: 'dishes',
     backCats: 'Categories', menuDock: 'Menu', callDock: 'Staff', cartDock: 'Cart',
     searchPh: 'Search grill, hotpot, combos...', dishes: 'dishes', chooseSize: 'Size',
     soldOut: 'Sold out', addToOrder: 'Add to Order', noteLabel: 'Special instructions',
@@ -146,28 +138,6 @@ const MINI_CREST_SVG = `<svg class="fd-mini-crest" viewBox="0 0 320 300" fill="n
   <rect x="82" y="256" width="156" height="20" rx="10" fill="url(#fdMG)"/>
   <path d="M160 88 C176 122 208 148 208 188 C208 218 186 240 160 240 C133 240 112 218 112 188 C112 164 126 144 136 128 C137 142 143 149 148 153 C143 128 151 104 160 88 Z" fill="url(#fdMF)"/>
 </svg>`;
-
-function getShowcaseItems() {
-  const usedPhotos = new Set(Object.values(CAT_PHOTOS));
-  const picked = [];
-  for (const slug of SHOWCASE_SLUGS) {
-    const it = state.menu.items.find(x => x.slug === slug);
-    if (it && !usedPhotos.has(it.photo || '')) {
-      picked.push(it);
-      if (it.photo) usedPhotos.add(it.photo);
-    }
-  }
-  if (picked.length < 3) {
-    for (const it of state.menu.items) {
-      if (picked.length >= 3) break;
-      if (it.photo && !usedPhotos.has(it.photo) && !picked.some(p => p.id === it.id)) {
-        picked.push(it);
-        usedPhotos.add(it.photo);
-      }
-    }
-  }
-  return picked;
-}
 
 function detectQrToken() {
   const m = location.pathname.match(/\/t\/([^/?#]+)/);
@@ -464,61 +434,35 @@ function renderHeader(titleMode) {
 }
 
 function renderCategoriesHub() {
-  const showcase = getShowcaseItems();
-  const showcaseTags = t('showcaseTags');
-  const firstCat = state.menu.categories[0];
-  const restCats = state.menu.categories.slice(1);
-  const firstCnt = firstCat ? state.menu.items.filter(it => it.category_id === firstCat.id).length : 0;
-  const firstPhoto = firstCat ? (CAT_PHOTOS[firstCat.slug] || '') : '';
+  const chef = state.menu.items.find(it => it.slug === 'combo-359k') || state.menu.items.find(it => it.slug === 'combo-169k') || state.menu.items[0];
+  const chefPrice = chef ? Math.min(...chef.variants.map(v => v.price_vnd)) : 0;
   return `<div class="fd-hub fd-enter">
-    ${showcase.length ? `<div class="fd-rail" aria-label="${esc(t('chefPick'))}">
-      ${showcase.map((it, i) => {
-        const minPrice = Math.min(...it.variants.map(v => v.price_vnd));
-        return `<button class="fd-hero-card fd-shimmer" data-open-showcase="${it.id}">
-          ${it.photo ? `<img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="${i === 0 ? 'eager' : 'lazy'}">` : ''}
-          <div class="fd-hero-scrim"></div>
-          <span class="fd-hero-tag">${esc(showcaseTags[i] || t('chefPick'))}</span>
-          <div class="fd-hero-body">
-            <div class="fd-hero-title">${esc(it.name)}</div>
-            <div class="fd-hero-foot">
-              <span class="fd-hero-sub">${esc(it.badge || (it.is_combo ? t('comboSub') : prepTimeOf(it)))}</span>
-              <span class="fd-hero-price">${fmtVnd(minPrice)}</span>
-            </div>
-          </div>
-        </button>`;
-      }).join('')}
-    </div>` : ''}
-    <div class="fd-hub-heading">
-      <h2>${t('categories')}</h2>
-      <span class="fd-count-pill">${state.menu.items.length} ${t('allDishesCount')}</span>
-    </div>
-    ${firstCat ? `<button class="fd-combo-split" data-open-cat="${esc(firstCat.slug)}">
-      <div class="fd-combo-photo fd-shimmer">
-        ${firstPhoto ? `<img src="${firstPhoto}" alt="${esc(catLabel(firstCat))}" loading="eager">` : ''}
-      </div>
-      <div class="fd-combo-body">
-        <div>
-          <div class="fd-eyebrow">${t('groupEyebrow')}</div>
-          <div class="fd-combo-title">${esc(catLabel(firstCat))}</div>
-          <p class="fd-combo-desc">${t('comboSub')}</p>
-        </div>
-        <div class="fd-combo-foot">
-          <span>${firstCnt} ${t('dishes')}</span>
-          <span aria-hidden="true">→</span>
+    ${chef ? `<button class="fd-chef-card fd-shimmer" data-open-chef="${chef.id}">
+      ${chef.photo ? `<img src="${esc(chef.photo)}" alt="${esc(chef.name)}" loading="eager">` : ''}
+      <div class="fd-chef-scrim"></div>
+      <span class="fd-chef-tag">${t('chefPick')}</span>
+      <div class="fd-chef-body">
+        <div class="fd-chef-title">${esc(chef.name)}</div>
+        <div class="fd-chef-foot">
+          <span class="fd-chef-meta">${esc(chef.badge || '')}</span>
+          <span class="fd-chef-price">${fmtVnd(chefPrice)}</span>
         </div>
       </div>
     </button>` : ''}
-    <div class="fd-cat-grid">
-      ${restCats.map(c => {
+    <div class="fd-hub-heading">
+      <h2>${t('categories')}</h2>
+      <span class="fd-count-pill">${state.menu.items.length} ${t('dishes')}</span>
+    </div>
+    <div class="fd-bento">
+      ${state.menu.categories.map((c, idx) => {
         const cnt = state.menu.items.filter(it => it.category_id === c.id).length;
         const photo = CAT_PHOTOS[c.slug] || '';
-        return `<button class="fd-cat-tile" data-open-cat="${esc(c.slug)}">
-          <div class="fd-cat-photo fd-shimmer">
-            ${photo ? `<img src="${photo}" alt="${esc(catLabel(c))}" loading="eager">` : ''}
-          </div>
-          <div class="fd-cat-cap">
-            <div class="fd-cat-title">${esc(catLabel(c))}</div>
-            <div class="fd-cat-sub"><span>${cnt} ${t('dishes')}</span><span class="fd-cat-arr">›</span></div>
+        return `<button class="fd-cat-card fd-shimmer ${idx === 0 ? 'span2' : ''}" data-open-cat="${esc(c.slug)}">
+          ${photo ? `<img src="${photo}" alt="${esc(catLabel(c))}" loading="eager">` : ''}
+          <div class="fd-cat-scrim"></div>
+          <div class="fd-cat-body">
+            <div class="fd-cat-name">${esc(catLabel(c))}</div>
+            <div class="fd-cat-count"><span>${cnt} ${t('dishes')}</span><span class="fd-cat-arr">›</span></div>
           </div>
         </button>`;
       }).join('')}
@@ -885,10 +829,10 @@ root.addEventListener('click', e => {
   const pa = e.target.closest('[data-pair-add]');
   if (pa) { e.stopPropagation(); const it = state.menu.items.find(x => x.id === Number(pa.dataset.pairAdd)); if (it && it.variants[0]) { pushCartLine(it, it.variants[0], [], 1, ''); showToast(`+1 ${it.name}`); render(); } return; }
 
-  const sc = e.target.closest('[data-open-showcase]');
-  if (sc) {
-    const showcaseIds = getShowcaseItems().map(it => it.id);
-    openDishModal(Number(sc.dataset.openShowcase), showcaseIds); return;
+  const chef = e.target.closest('[data-open-chef]');
+  if (chef) {
+    const comboIds = state.menu.items.filter(it => it.is_combo).map(it => it.id);
+    openDishModal(Number(chef.dataset.openChef), comboIds); return;
   }
   const od = e.target.closest('[data-open-dish]');
   if (od) { openDishModal(Number(od.dataset.openDish)); return; }
