@@ -63,7 +63,7 @@ const manifest = {
 };
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2), 'utf8');
 
-const swCode = `const C='keng-${mode}-v6';
+const swCode = `const C='keng-${mode}-v7';
 const isHtml=r=>(r.headers.get('content-type')||'').includes('text/html');
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('keng-${mode}-')&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

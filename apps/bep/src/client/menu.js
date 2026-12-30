@@ -36,11 +36,6 @@ const CAT_PHOTOS = {
   'do-uong': '/menu/img/menu/cat-do-uong.webp',
 };
 
-const STORY_SLUGS = [
-  'combo-359k', 'combo-169k', 'ba-chi-bo-mix',
-  'so-diep-mo-hanh', 'lau-thai-pot', 'chan-ga-sot-thai',
-];
-
 const I = {
   search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
   sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
@@ -81,7 +76,6 @@ const I18N = {
     emptyOrders: 'Chưa có món nào được gọi', emptyOrdersSub: 'Khám phá thực đơn để bắt đầu bữa tiệc nướng.',
     steps: ['Gửi đơn', 'Đã duyệt', 'Bếp làm', 'Đã lên'],
     doneAll: 'Đã lên đủ', cooking: 'Bếp đang làm', pending: 'Chờ duyệt', rejected: 'Từ chối',
-    storiesEyebrow: "Chef's Stories", storyDetail: 'Chi tiết',
   },
   en: {
     eyebrow: 'CHARCOAL BBQ & HOTPOT',
@@ -100,7 +94,6 @@ const I18N = {
     emptyOrders: 'No orders placed yet', emptyOrdersSub: 'Explore the menu to begin your dining experience.',
     steps: ['Sent', 'Approved', 'Cooking', 'Served'],
     doneAll: 'Served', cooking: 'Cooking', pending: 'Pending', rejected: 'Declined',
-    storiesEyebrow: "Chef's Stories", storyDetail: 'Details',
   },
 };
 
@@ -168,8 +161,6 @@ const state = {
   rateComment: '',
   ratedDone: false,
   cartPopKey: 0,
-  storyIdx: -1,
-  seenStories: new Set(),
   busy: false,
 };
 
@@ -180,32 +171,6 @@ const prepTimeOf = item => item.is_combo ? '~12p' : (item.station === 'bar' ? '~
 const orderedCount = () => state.orderItems.filter(it => !it.is_combo_child && it.kds_status !== 'da_huy').reduce((s, it) => s + Number(it.qty), 0);
 
 let toastTimer = null;
-let storyTimer = null;
-
-function getStoryItems() {
-  const bySlug = new Map(state.menu.items.map(it => [it.slug, it]));
-  return STORY_SLUGS.map(s => bySlug.get(s)).filter(it => it && it.photo);
-}
-
-function openStory(idx) {
-  clearTimeout(storyTimer);
-  const items = getStoryItems();
-  if (!items.length) return;
-  if (idx < 0) idx = 0;
-  if (idx >= items.length) { closeStory(); return; }
-  state.storyIdx = idx;
-  state.seenStories.add(items[idx].slug);
-  render();
-  storyTimer = setTimeout(() => {
-    if (state.storyIdx >= 0) openStory(state.storyIdx + 1);
-  }, 6000);
-}
-
-function closeStory() {
-  clearTimeout(storyTimer);
-  state.storyIdx = -1;
-  render();
-}
 function showToast(msg, kind = '') {
   let el = document.querySelector('.fd-toast');
   if (!el) { el = document.createElement('div'); document.body.appendChild(el); }
@@ -452,61 +417,10 @@ function renderHeader(titleMode) {
   </div>` : ''}`;
 }
 
-function renderStoriesRail() {
-  const items = getStoryItems();
-  if (!items.length) return '';
-  return `<div class="fd-stories-wrap">
-    <div class="fd-stories-label"><span class="fd-eyebrow">${t('storiesEyebrow')}</span></div>
-    <div class="fd-stories">
-      ${items.map((it, idx) => `<button class="fd-story" data-open-story="${idx}">
-        <div class="fd-story-ring ${state.seenStories.has(it.slug) ? 'seen' : ''}">
-          <img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="eager">
-        </div>
-        <div class="fd-story-label">${esc(it.name)}</div>
-      </button>`).join('')}
-    </div>
-  </div>`;
-}
-
-function renderStoryModal() {
-  if (state.storyIdx < 0) return '';
-  const items = getStoryItems();
-  const it = items[state.storyIdx];
-  if (!it) return '';
-  const minP = Math.min(...it.variants.map(v => v.price_vnd));
-  return `<div class="fd-story-modal">
-    <img class="fd-story-bg" src="${esc(it.photo)}" alt="${esc(it.name)}">
-    <div class="fd-story-scrim"></div>
-    <div class="fd-story-top">
-      <div class="fd-story-bars">
-        ${items.map((_, i) => `<div class="fd-story-bar ${i < state.storyIdx ? 'done' : (i === state.storyIdx ? 'cur' : '')}"><div class="fd-story-bar-fill"></div></div>`).join('')}
-      </div>
-      <div class="fd-story-hdr">
-        <span class="fd-table-pill">${t('storiesEyebrow')} · ${state.storyIdx + 1} / ${items.length}</span>
-        <button class="fd-float-circle" style="position:static" data-close-story="1" aria-label="Close">×</button>
-      </div>
-    </div>
-    <div class="fd-story-tapzone" id="fd-story-swipe">
-      <div data-story-nav="-1"></div>
-      <div data-story-nav="1"></div>
-    </div>
-    <div class="fd-story-bot">
-      ${it.badge ? `<div class="fd-eyebrow" style="margin-bottom:4px">${esc(it.badge)}</div>` : ''}
-      <div style="font-family:var(--serif);font-size:32px;font-weight:600;line-height:1.1">${esc(it.name)}</div>
-      ${it.description ? `<p style="font-size:13.5px;color:rgba(247,243,236,.84);margin:8px 0 14px;line-height:1.5">${esc(it.description)}</p>` : '<div style="height:14px"></div>'}
-      <div class="fd-story-actions">
-        <button class="fd-story-detail-btn" data-story-detail="${it.id}">${t('storyDetail')}</button>
-        <button class="fd-gold-btn" data-story-add="${it.id}" style="flex:1"><span class="fd-u">${t('addToOrder')}</span> · ${fmtVnd(minP)}</button>
-      </div>
-    </div>
-  </div>`;
-}
-
 function renderCategoriesHub() {
   const chef = state.menu.items.find(it => it.slug === 'combo-359k') || state.menu.items.find(it => it.slug === 'combo-169k') || state.menu.items[0];
   const chefPrice = chef ? Math.min(...chef.variants.map(v => v.price_vnd)) : 0;
   return `<div class="fd-hub fd-enter">
-    ${renderStoriesRail()}
     ${chef ? `<button class="fd-chef-card fd-shimmer" data-open-chef="${chef.id}">
       ${chef.photo ? `<img src="${esc(chef.photo)}" alt="${esc(chef.name)}">` : ''}
       <div class="fd-chef-scrim"></div>
@@ -838,7 +752,7 @@ function renderLanding() {
 
 function render() {
   document.body.classList.toggle('fd-light', state.light);
-  const locked = (state.dishModal || state.sheet || state.storyIdx >= 0) ? 'hidden' : '';
+  const locked = (state.dishModal || state.sheet) ? 'hidden' : '';
   document.documentElement.style.overflow = locked;
   document.body.style.overflow = locked;
   if (!state.qrToken) { renderLanding(); return; }
@@ -859,7 +773,6 @@ function render() {
     ${body}
     ${renderDock()}
     ${renderDishModal()}
-    ${renderStoryModal()}
     ${renderSheets()}
   </div>`;
 
@@ -871,18 +784,10 @@ function render() {
 
 // Swipe left/right on FineDine Dish Modal hero photo
 let swipeStartX = 0;
-let storySwipeStartX = 0;
 root.addEventListener('touchstart', e => {
   if (e.target.closest('#fd-dish-swipe')) swipeStartX = e.touches[0].clientX;
-  if (e.target.closest('#fd-story-swipe')) storySwipeStartX = e.touches[0].clientX;
 }, { passive: true });
 root.addEventListener('touchend', e => {
-  if (storySwipeStartX && state.storyIdx >= 0) {
-    const dx = e.changedTouches[0].clientX - storySwipeStartX;
-    storySwipeStartX = 0;
-    if (Math.abs(dx) > 50) openStory(state.storyIdx + (dx < 0 ? 1 : -1));
-    return;
-  }
   if (!swipeStartX || !state.dishModal) return;
   const dx = e.changedTouches[0].clientX - swipeStartX;
   swipeStartX = 0;
@@ -890,29 +795,6 @@ root.addEventListener('touchend', e => {
 }, { passive: true });
 
 root.addEventListener('click', e => {
-  if (e.target.closest('[data-close-story]')) { closeStory(); return; }
-  const snav = e.target.closest('[data-story-nav]');
-  if (snav) { openStory(state.storyIdx + Number(snav.dataset.storyNav)); return; }
-  const osIdx = e.target.closest('[data-open-story]');
-  if (osIdx) { openStory(Number(osIdx.dataset.openStory)); return; }
-  const sdet = e.target.closest('[data-story-detail]');
-  if (sdet) {
-    const storyIds = getStoryItems().map(x => x.id);
-    clearTimeout(storyTimer); state.storyIdx = -1;
-    openDishModal(Number(sdet.dataset.storyDetail), storyIds);
-    return;
-  }
-  const sadd = e.target.closest('[data-story-add]');
-  if (sadd) {
-    const it = state.menu.items.find(x => x.id === Number(sadd.dataset.storyAdd));
-    if (it && it.variants[0]) {
-      pushCartLine(it, it.variants[0], [], 1, '');
-      showToast(`+1 ${it.name}`);
-      closeStory();
-    }
-    return;
-  }
-
   const stop = e.target.closest('[data-stop]');
   if (e.target.closest('[data-close-dish]') && (!stop || e.target.closest('.fd-float-close'))) { state.dishModal = null; render(); return; }
   if (e.target.closest('[data-close-sheet]') && (!stop || e.target.closest('.fd-icon-btn'))) { state.sheet = null; render(); return; }
