@@ -1,7 +1,7 @@
 // Mobile-first Staff / KDS / BOM App (/bep)
-// Bottom nav 4 tab: Duyệt & Bàn | Bếp KDS (4 App KDS độc lập: Fresh / Toast / Square / QSR) | BOM & Tồn kho | Menu & QR
+// Bottom nav 4 tab: Duyệt & Bàn | Bếp KDS | BOM & Tồn kho | Menu & QR
 import { CALL_TYPE_LABELS, STATION_LABELS } from '../shared/modifiers.js';
-import { renderFreshKds, renderToastKds, renderSquareKds, renderQsrKds } from './kds-views.js';
+import { renderKdsWorkspace } from './kds-views.js';
 
 const root = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -44,9 +44,9 @@ const I = {
   soundOff: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6M16 9l6 6"/></svg>`,
 };
 
-const savedView = localStorage.getItem('keng_fkds_view');
-const savedFont = localStorage.getItem('keng_fkds_font');
-const savedBrand = localStorage.getItem('keng_fkds_brand');
+const savedView = localStorage.getItem('keng_kds_view');
+const savedFont = localStorage.getItem('keng_kds_font');
+const savedTheme = localStorage.getItem('keng_kds_theme');
 const state = {
   loading: true,
   authenticated: false,
@@ -56,21 +56,18 @@ const state = {
   tab: 'duyet', // 'duyet' | 'kds' | 'bom' | 'menu'
   bomSub: 'stock', // 'stock' | 'recipes' | 'variance'
   station: 'all', // 'all' | 'bep_nuong' | 'bep_nong' | 'bep_lau' | 'bar' | 'expo'
-  kdsBrand: ['fresh', 'toast', 'square', 'qsr'].includes(savedBrand) ? savedBrand : 'fresh',
-  kdsView: ['tiled', 'classic', 'split', 'grouped'].includes(savedView) ? savedView : 'tiled',
-  sqSub: 'active', // 'active' | 'done' for Square KDS
-  qsrFocusIdx: 0, // focused cell index for QSR CSK Bump Bar
+  kdsSub: 'active', // 'active' | 'done'
+  kdsView: ['grid', 'rail', 'split', 'grouped'].includes(savedView) ? savedView : 'grid',
   kdsHighlight: '',
-  kdsDark: localStorage.getItem('keng_fkds_dark') === '1',
+  kdsDark: savedTheme ? savedTheme === 'dark' : true,
   kdsFont: ['sm', 'md', 'lg'].includes(savedFont) ? savedFont : 'md',
-  kdsWarnMin: Number(localStorage.getItem('keng_fkds_warn')) || 8,
-  kdsLateMin: Number(localStorage.getItem('keng_fkds_late')) || 15,
-  kdsAutoBump: localStorage.getItem('keng_fkds_autobump') === '1',
-  kdsSummaryOpen: localStorage.getItem('keng_fkds_summary') != null
-    ? localStorage.getItem('keng_fkds_summary') === '1'
-    : (typeof window !== 'undefined' && window.innerWidth >= 900),
+  kdsWarnMin: Number(localStorage.getItem('keng_kds_warn')) || 8,
+  kdsLateMin: Number(localStorage.getItem('keng_kds_late')) || 15,
+  kdsSummaryOpen: localStorage.getItem('keng_kds_summary') != null
+    ? localStorage.getItem('keng_kds_summary') === '1'
+    : (typeof window !== 'undefined' && window.innerWidth >= 1040),
   kdsFullscreen: false,
-  kdsPanel: null, // null | 'holds' | 'recall' | 'settings'
+  kdsPanel: null, // null | 'holds' | 'summary' | 'settings'
   kdsTicketMenu: null, // null | round_id
   kdsRecall: { rounds: [] },
   kdsUndo: null, // null | { roundId, tableName, roundNo, itemIds }
@@ -115,21 +112,18 @@ function getTicketTone(startIso, isHeld = false) {
   return 'ok';
 }
 
-function tickFreshTimers() {
+function tickKdsTimers() {
   if (state.tab !== 'kds' || !state.authenticated) return;
   document.querySelectorAll('[data-timer-from]').forEach(el => {
     const iso = el.dataset.timerFrom;
     if (!iso) return;
     el.textContent = fmtTimer(iso);
     const tone = getTicketTone(iso, false);
-    const fk = el.closest('.fk-ticket');
-    if (fk && !fk.classList.contains('fk-held')) { fk.classList.remove('fk-ok', 'fk-warn', 'fk-late'); fk.classList.add(`fk-${tone}`); }
-    const tk = el.closest('.tk-card');
-    if (tk) { tk.classList.remove('tk-ok', 'tk-warn', 'tk-late'); tk.classList.add(`tk-${tone}`); }
-    const sq = el.closest('.sq-card');
-    if (sq) { sq.classList.remove('sq-ok', 'sq-warn', 'sq-late'); sq.classList.add(`sq-${tone}`); }
-    const qsr = el.closest('.qsr-cell');
-    if (qsr) { qsr.classList.remove('qsr-ok', 'qsr-warn', 'qsr-late'); qsr.classList.add(`qsr-${tone}`); }
+    const card = el.closest('.kd-card');
+    if (card && !card.classList.contains('kd-held') && !card.classList.contains('kd-done-card')) {
+      card.classList.remove('kd-ok', 'kd-warn', 'kd-late');
+      card.classList.add(`kd-${tone}`);
+    }
   });
 }
 
@@ -209,7 +203,7 @@ async function loadCurrentTab(doRender = true) {
       state.overview = await api(`/api/overview?branch_id=${state.branchId}`);
     } else if (state.tab === 'kds') {
       state.kds = await api(`/api/kds/queue?branch_id=${state.branchId}&station=${state.station}`);
-      if (state.kdsPanel === 'recall' || (state.kdsBrand === 'square' && state.sqSub === 'done')) {
+      if (state.kdsSub === 'done') {
         state.kdsRecall = await api(`/api/kds/recall?branch_id=${state.branchId}`).catch(() => ({ rounds: [] }));
       }
     } else if (state.tab === 'bom') {
@@ -430,20 +424,13 @@ function renderKdsTab() {
   const activeItemQty = items.filter(it => !it.is_held).reduce((s, it) => s + (Number(it.qty) || 1), 0);
   const ctx = { state, esc, fmtClock, fmtDuration, fmtTimer, getTicketTone, I, STATION_LABELS, STATION_SHORT };
   const data = { activeTickets, heldTickets, groups, activeItemQty, duyetBadge, counts, heldCount, metrics };
-
-  let mainHtml = '';
-  if (state.kdsBrand === 'toast') mainHtml = renderToastKds(ctx, data);
-  else if (state.kdsBrand === 'square') mainHtml = renderSquareKds(ctx, data);
-  else if (state.kdsBrand === 'qsr') mainHtml = renderQsrKds(ctx, data);
-  else mainHtml = renderFreshKds(ctx, data);
-
-  return `${mainHtml}${renderKdsOverlays(heldTickets, activeTickets, groups)}`;
+  return `${renderKdsWorkspace(ctx, data)}${renderKdsOverlays(heldTickets, activeTickets, groups)}`;
 }
 
 function renderKdsOverlays(heldTickets = [], activeTickets = [], groups = []) {
   let html = '';
   if (state.kdsUndo) {
-    html += `<div class="fk-undo">
+    html += `<div class="kd-undo">
       <span>${I.check} Đã xong <strong>${esc(state.kdsUndo.tableName)} #${state.kdsUndo.roundNo}</strong></span>
       <button data-undo-bump="1">${I.recall} Hoàn tác</button>
     </div>`;
@@ -451,23 +438,23 @@ function renderKdsOverlays(heldTickets = [], activeTickets = [], groups = []) {
   if (state.kdsTicketMenu !== null) {
     const tk = activeTickets.find(x => x.round_id === state.kdsTicketMenu) || heldTickets.find(x => x.round_id === state.kdsTicketMenu);
     if (tk) {
-      html += `<div class="fk-drawer-bg sheet-mob" data-close-ticket-menu="1">
-        <div class="fk-act-sheet" data-stop="1">
-          <div class="fk-drawer-head">
+      html += `<div class="kd-modal-bg sheet" data-close-ticket-menu="1">
+        <div class="kd-sheet" data-stop="1">
+          <div class="kd-modal-head">
             <span>${esc(tk.table_name)} #${tk.round_no} · ${esc(tk.area)}</span>
-            <button class="fk-icon-btn light" data-close-ticket-menu="1">${I.x}</button>
+            <button class="kd-close" data-close-ticket-menu="1">${I.x}</button>
           </div>
-          <div class="fk-drawer-body">
-            <div class="fk-act-list">
-              ${tk.activeItems.length ? `<button class="fk-act-row ok" data-bump-round="${tk.round_id}">${I.check}<span>Hoàn thành cả phiếu (${tk.activeItems.length} món)</span></button>` : ''}
-              ${tk.hasNew ? `<button class="fk-act-row" data-start-round="${tk.round_id}"><span>▶</span><span>Nhận làm cả phiếu</span></button>` : ''}
-              ${tk.activeItems.length ? `<button class="fk-act-row indigo" data-hold-round="${tk.round_id}" data-hold-val="1">${I.hold}<span>Giữ cả phiếu (Hold)</span></button>` : ''}
-              ${tk.hasLau ? `<button class="fk-act-row indigo" data-hold-round="${tk.round_id}" data-hold-val="1" data-hold-st="bep_lau">${I.hold}<span>Giữ riêng món Lẩu</span></button>` : ''}
-              ${tk.heldItems.length ? `<button class="fk-act-row fire" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire}<span>Bắn ${tk.heldItems.length} món đang giữ vào bếp</span></button>` : ''}
+          <div class="kd-modal-body">
+            <div class="kd-act-list">
+              ${tk.activeItems.length ? `<button class="kd-act ok" data-bump-round="${tk.round_id}">${I.check}<span>Hoàn thành cả phiếu (${tk.activeItems.length} món)</span></button>` : ''}
+              ${tk.hasNew ? `<button class="kd-act" data-start-round="${tk.round_id}"><span>▶</span><span>Nhận làm cả phiếu</span></button>` : ''}
+              ${tk.activeItems.length ? `<button class="kd-act indigo" data-hold-round="${tk.round_id}" data-hold-val="1">${I.hold}<span>Giữ cả phiếu (Hold)</span></button>` : ''}
+              ${tk.hasLau ? `<button class="kd-act indigo" data-hold-round="${tk.round_id}" data-hold-val="1" data-hold-st="bep_lau">${I.hold}<span>Giữ riêng món Lẩu</span></button>` : ''}
+              ${tk.heldItems.length ? `<button class="kd-act fire" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire}<span>Bắn ${tk.heldItems.length} món đang giữ vào bếp</span></button>` : ''}
             </div>
-            ${tk.activeItems.length ? `<div class="fk-act-div">Hủy từng món (tự hoàn tồn BOM)</div>
-              <div class="fk-act-list">
-                ${tk.activeItems.map(it => `<button class="fk-act-row danger" data-open-cancel="${it.id}"><span>✕</span><span>${it.qty}× ${esc(it.item_name)}</span></button>`).join('')}
+            ${tk.activeItems.length ? `<div class="kd-act-div">Hủy từng món (tự hoàn tồn BOM)</div>
+              <div class="kd-act-list">
+                ${tk.activeItems.map(it => `<button class="kd-act danger" data-open-cancel="${it.id}"><span>✕</span><span>${it.qty}× ${esc(it.item_name)}</span></button>`).join('')}
               </div>` : ''}
           </div>
         </div>
@@ -475,122 +462,110 @@ function renderKdsOverlays(heldTickets = [], activeTickets = [], groups = []) {
     }
   }
   if (state.kdsPanel === 'holds') {
-    html += `<div class="fk-drawer-bg" data-close-kds-panel="1">
-      <div class="fk-drawer" data-stop="1">
-        <div class="fk-drawer-head">
+    html += `<div class="kd-modal-bg drawer" data-close-kds-panel="1">
+      <div class="kd-drawer" data-stop="1">
+        <div class="kd-modal-head">
           <span>${I.hold} Phiếu đang giữ (${heldTickets.length})</span>
-          <button class="fk-icon-btn" data-close-kds-panel="1">${I.x}</button>
+          <button class="kd-close" data-close-kds-panel="1">${I.x}</button>
         </div>
-        <div class="fk-drawer-body">
-          ${heldTickets.length ? heldTickets.map(tk => `<div class="fk-ticket fk-held" style="margin-bottom:12px">
-            <div class="fk-thead">
-              <div class="fk-thead-bump" style="cursor:default">
-                <div class="fk-thead-left">
-                  <div class="fk-tname">${esc(tk.table_name)} <span class="fk-round">#${tk.round_no}</span></div>
-                  <div class="fk-tmeta">${esc(tk.area)} · Đã giữ ${minsSince(tk.heldAt)}p</div>
+        <div class="kd-modal-body">
+          ${heldTickets.length ? heldTickets.map(tk => `<article class="kd-card kd-held" style="margin-bottom:12px">
+            <div class="kd-card-accent"></div>
+            <header class="kd-head">
+              <div class="kd-head-main">
+                <div class="kd-head-r1">
+                  <div class="kd-title"><strong>${esc(tk.table_name)}</strong><span class="kd-round">#${tk.round_no}</span></div>
+                  <span class="kd-timer">${fmtTimer(tk.heldAt)}</span>
                 </div>
-                <span class="fk-timer">${fmtTimer(tk.heldAt)}</span>
+                <div class="kd-head-r2"><span>${esc(tk.area)}</span><span>Đã giữ ${minsSince(tk.heldAt)}p</span></div>
               </div>
-            </div>
-            <div class="fk-items">
-              ${tk.heldItems.map(it => `<div class="fk-item static">
-                <span class="fk-qty">${it.qty}×</span>
-                <span class="fk-item-body">
-                  <span class="fk-item-line"><span class="fk-item-name">${esc(it.item_name)}</span><span class="fk-st-chip ${it.station}">${STATION_SHORT[it.station] || it.station}</span></span>
-                  ${it.modifier_text ? `<span class="fk-mod">• ${esc(it.modifier_text)}</span>` : ''}
+            </header>
+            <div class="kd-items">
+              ${tk.heldItems.map(it => `<div class="kd-item static">
+                <span class="kd-qty">${it.qty}</span>
+                <span class="kd-ibody">
+                  <span class="kd-iline"><span class="kd-iname">${esc(it.item_name)}</span><span class="kd-st-tag">${STATION_SHORT[it.station] || it.station}</span></span>
+                  ${it.modifier_text ? `<span class="kd-mod">${esc(it.modifier_text)}</span>` : ''}
                 </span>
               </div>`).join('')}
             </div>
-            <div class="fk-tfoot">
-              <button class="fk-fbtn fire" style="width:100%" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire} Bắn vào bếp (Fire)</button>
+            <div class="kd-cfoot">
+              <button class="kd-bump-btn fire" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire}<span>Bắn vào bếp ngay</span></button>
             </div>
-          </div>`).join('') : '<div class="b-empty">Chưa có món nào đang giữ.</div>'}
-        </div>
-      </div>
-    </div>`;
-  } else if (state.kdsPanel === 'recall') {
-    const rounds = state.kdsRecall.rounds || [];
-    html += `<div class="fk-drawer-bg" data-close-kds-panel="1">
-      <div class="fk-drawer" data-stop="1">
-        <div class="fk-drawer-head">
-          <span>${I.recall} Gọi lại phiếu đã xong (${rounds.length})</span>
-          <button class="fk-icon-btn" data-close-kds-panel="1">${I.x}</button>
-        </div>
-        <div class="fk-drawer-body">
-          ${rounds.length ? rounds.map(r => `<div class="fk-rec-card">
-            <div class="fk-rec-head">
-              <div><strong>${esc(r.table_name)} #${r.round_no}</strong><div class="b-sub">Xong lúc ${fmtClock(r.completed_at)} · ${fmtDuration(r.duration_sec)}</div></div>
-              <button class="b-btn primary sm" data-recall-round="${r.round_id}">${I.recall} Gọi lại</button>
-            </div>
-            <div class="fk-rec-items">${r.items.map(it => `<span>${it.qty}× ${esc(it.item_name)}</span>`).join(' · ')}</div>
-          </div>`).join('') : '<div class="b-empty">Chưa có phiếu nào hoàn thành hôm nay.</div>'}
+          </article>`).join('') : '<div class="kd-empty-sub" style="text-align:center;padding:36px 10px">Chưa có món nào đang giữ.</div>'}
         </div>
       </div>
     </div>`;
   } else if (state.kdsPanel === 'summary') {
-    html += `<div class="fk-drawer-bg sheet-mob" data-close-kds-panel="1">
-      <div class="fk-act-sheet" data-stop="1">
-        <div class="fk-drawer-head">
-          <span>Tổng món đang làm (${groups.reduce((s, g) => s + g.total_qty, 0)})</span>
-          <button class="fk-icon-btn light" data-close-kds-panel="1">${I.x}</button>
+    const totalQty = groups.reduce((s, g) => s + g.total_qty, 0);
+    html += `<div class="kd-modal-bg sheet" data-close-kds-panel="1">
+      <div class="kd-sheet" data-stop="1">
+        <div class="kd-modal-head">
+          <span>Tổng món đang làm (${totalQty})</span>
+          <button class="kd-close" data-close-kds-panel="1">${I.x}</button>
         </div>
-        <div class="fk-drawer-body">
-          ${groups.length ? `<div class="fk-act-list">
-            ${groups.map(g => `<button class="fk-act-row ${state.kdsHighlight === g.item_name ? 'indigo' : ''}" data-kds-hl="${esc(g.item_name)}" data-hl-close="1">
-              <strong style="min-width:26px;text-align:center">${g.total_qty}×</strong>
+        <div class="kd-modal-body">
+          ${groups.length ? `<div class="kd-act-list">
+            ${groups.map(g => `<button class="kd-act ${state.kdsHighlight === g.item_name ? 'indigo' : ''}" data-kds-hl="${esc(g.item_name)}" data-hl-close="1">
+              <strong class="kd-sum-q">${g.total_qty}×</strong>
               <span>${esc(g.item_name)}</span>
             </button>`).join('')}
-          </div>` : '<div class="b-empty">Không có món đang chờ.</div>'}
+          </div>` : '<div class="kd-empty-sub" style="text-align:center;padding:28px 10px">Không có món đang chờ.</div>'}
         </div>
       </div>
     </div>`;
   } else if (state.kdsPanel === 'settings') {
-    const optBtn = (attr, val, cur, label) => `<button class="fk-opt ${String(val) === String(cur) ? 'active' : ''}" ${attr}="${val}">${label}</button>`;
-    html += `<div class="fk-drawer-bg center" data-close-kds-panel="1">
-      <div class="fk-settings" data-stop="1">
-        <div class="fk-drawer-head">
-          <span>${I.settings} Cài đặt Fresh KDS</span>
-          <button class="fk-icon-btn" data-close-kds-panel="1">${I.x}</button>
+    const optBtn = (attr, val, cur, label) => `<button class="kd-opt ${String(val) === String(cur) ? 'active' : ''}" ${attr}="${val}">${label}</button>`;
+    html += `<div class="kd-modal-bg center" data-close-kds-panel="1">
+      <div class="kd-settings" data-stop="1">
+        <div class="kd-modal-head">
+          <span>${I.settings} Cài đặt Kẻng KDS</span>
+          <button class="kd-close" data-close-kds-panel="1">${I.x}</button>
         </div>
-        <div class="fk-drawer-body">
-          <div class="fk-set-row">
-            <strong>Giao diện màu</strong>
-            <div class="fk-opt-grp">
-              <button class="fk-opt ${!state.kdsDark ? 'active' : ''}" data-set-dark="0">${I.sun} Sáng Fresh</button>
-              <button class="fk-opt ${state.kdsDark ? 'active' : ''}" data-set-dark="1">${I.moon} Tối Fresh</button>
+        <div class="kd-modal-body">
+          <div class="kd-set-row">
+            <strong>Giao diện</strong>
+            <div class="kd-opt-grp">
+              <button class="kd-opt ${state.kdsDark ? 'active' : ''}" data-set-theme="dark">${I.moon} Tối</button>
+              <button class="kd-opt ${!state.kdsDark ? 'active' : ''}" data-set-theme="light">${I.sun} Sáng</button>
             </div>
           </div>
-          <div class="fk-set-row">
-            <strong>Cỡ chữ thẻ phiếu</strong>
-            <div class="fk-opt-grp">
+          <div class="kd-set-row">
+            <strong>Kiểu bố cục</strong>
+            <div class="kd-opt-grp">
+              ${optBtn('data-kds-view', 'grid', state.kdsView, 'Lưới')}
+              ${optBtn('data-kds-view', 'rail', state.kdsView, 'Ngang')}
+              ${optBtn('data-kds-view', 'split', state.kdsView, '2 tầng')}
+              ${optBtn('data-kds-view', 'grouped', state.kdsView, 'Gom')}
+            </div>
+          </div>
+          <div class="kd-set-row">
+            <strong>Cỡ chữ món</strong>
+            <div class="kd-opt-grp">
               ${optBtn('data-set-font', 'sm', state.kdsFont, 'Nhỏ')}
               ${optBtn('data-set-font', 'md', state.kdsFont, 'Vừa')}
               ${optBtn('data-set-font', 'lg', state.kdsFont, 'Lớn')}
             </div>
           </div>
-          <div class="fk-set-row">
-            <strong>Cảnh báo vàng (phút)</strong>
-            <div class="fk-opt-grp">
+          <div class="kd-set-row">
+            <strong>Cảnh báo vàng</strong>
+            <div class="kd-opt-grp">
               ${optBtn('data-set-warn', 6, state.kdsWarnMin, '6p')}
               ${optBtn('data-set-warn', 8, state.kdsWarnMin, '8p')}
               ${optBtn('data-set-warn', 10, state.kdsWarnMin, '10p')}
             </div>
           </div>
-          <div class="fk-set-row">
-            <strong>Báo quá hạn đỏ (phút)</strong>
-            <div class="fk-opt-grp">
+          <div class="kd-set-row">
+            <strong>Quá hạn đỏ</strong>
+            <div class="kd-opt-grp">
               ${optBtn('data-set-late', 12, state.kdsLateMin, '12p')}
               ${optBtn('data-set-late', 15, state.kdsLateMin, '15p')}
               ${optBtn('data-set-late', 20, state.kdsLateMin, '20p')}
             </div>
           </div>
-          <div class="b-switch-row">
-            <div><strong>Chuông báo đơn mới</strong><div class="b-sub">Phát tiếng ding khi có món mới vào bếp</div></div>
+          <div class="kd-set-switch">
+            <div><strong>Chuông báo đơn mới</strong><div class="kd-set-sub">Phát tiếng ding khi có món mới vào bếp</div></div>
             <button class="b-toggle ${state.soundOn ? 'on' : ''}" data-toggle-sound="1"></button>
-          </div>
-          <div class="b-switch-row">
-            <div><strong>Tự hoàn thành khi gạch món cuối</strong><div class="b-sub">Hiện thanh Hoàn tác 6 giây sau khi xong phiếu</div></div>
-            <button class="b-toggle ${state.kdsAutoBump ? 'on' : ''}" data-toggle-autobump="1"></button>
           </div>
         </div>
       </div>
@@ -776,14 +751,11 @@ function renderSheet() {
 
 function render() {
   const onKds = state.tab === 'kds' && state.authenticated;
-  document.body.classList.toggle('kds-dark', state.kdsDark && onKds);
-  document.body.classList.toggle('fk-mode', onKds);
-  document.body.classList.toggle('fk-full', onKds && state.kdsFullscreen);
-  document.body.classList.remove('fk-font-sm', 'fk-font-md', 'fk-font-lg', 'fk-brand-fresh', 'fk-brand-toast', 'fk-brand-square', 'fk-brand-qsr');
-  if (onKds) {
-    document.body.classList.add(`fk-font-${state.kdsFont}`);
-    document.body.classList.add(`fk-brand-${state.kdsBrand}`);
-  }
+  document.body.classList.toggle('kd-mode', onKds);
+  document.body.classList.toggle('kd-light', onKds && !state.kdsDark);
+  document.body.classList.toggle('kd-full', onKds && state.kdsFullscreen);
+  document.body.classList.remove('kd-font-sm', 'kd-font-md', 'kd-font-lg');
+  if (onKds) document.body.classList.add(`kd-font-${state.kdsFont}`);
   if (state.loading) { root.innerHTML = '<div class="b-empty" style="padding-top:80px">Đang tải...</div>'; return; }
   if (!state.authenticated) { renderLogin(); return; }
 
@@ -865,42 +837,18 @@ root.addEventListener('click', async e => {
   const st = e.target.closest('[data-station]');
   if (st) { state.station = st.dataset.station; state.kdsHighlight = ''; state.kdsTicketMenu = null; await loadCurrentTab(); return; }
 
-  const sb = e.target.closest('[data-set-brand]');
-  if (sb) {
-    state.kdsBrand = sb.dataset.setBrand;
-    localStorage.setItem('keng_fkds_brand', state.kdsBrand);
+  const ksub = e.target.closest('[data-kds-sub]');
+  if (ksub) {
+    state.kdsSub = ksub.dataset.kdsSub;
     state.kdsTicketMenu = null;
-    state.kdsPanel = null;
-    if (state.kdsBrand === 'square' && state.sqSub === 'done') {
+    if (state.kdsSub === 'done') {
       state.kdsRecall = await api(`/api/kds/recall?branch_id=${state.branchId}`).catch(() => ({ rounds: [] }));
     }
-    render(); return;
-  }
-
-  const sqs = e.target.closest('[data-sq-sub]');
-  if (sqs) {
-    state.sqSub = sqs.dataset.sqSub;
-    if (state.sqSub === 'done') {
-      state.kdsRecall = await api(`/api/kds/recall?branch_id=${state.branchId}`).catch(() => ({ rounds: [] }));
-    }
-    render(); return;
-  }
-
-  if (e.target.closest('[data-qsr-bump-focused]')) {
-    const keys = document.querySelectorAll('.qsr-numkeys .qsr-k');
-    const target = keys[state.qsrFocusIdx] || keys[0];
-    if (target) target.click();
-    return;
-  }
-
-  const qf = e.target.closest('[data-qsr-focus]');
-  if (qf && !e.target.closest('button')) {
-    state.qsrFocusIdx = Number(qf.dataset.qsrFocus) || 0;
     render(); return;
   }
 
   const kv = e.target.closest('[data-kds-view]');
-  if (kv) { state.kdsView = kv.dataset.kdsView; localStorage.setItem('keng_fkds_view', state.kdsView); render(); return; }
+  if (kv) { state.kdsView = kv.dataset.kdsView; localStorage.setItem('keng_kds_view', state.kdsView); render(); return; }
 
   const khl = e.target.closest('[data-kds-hl]');
   if (khl) {
@@ -923,34 +871,34 @@ root.addEventListener('click', async e => {
     const p = kp.dataset.kdsPanel;
     state.kdsPanel = state.kdsPanel === p ? null : p;
     state.kdsTicketMenu = null;
-    if (state.kdsPanel === 'recall') {
-      state.kdsRecall = await api(`/api/kds/recall?branch_id=${state.branchId}`).catch(() => ({ rounds: [] }));
-    }
     render(); return;
   }
 
   if (e.target.closest('[data-toggle-summary]')) {
-    state.kdsSummaryOpen = !state.kdsSummaryOpen;
-    localStorage.setItem('keng_fkds_summary', state.kdsSummaryOpen ? '1' : '0');
+    if (window.innerWidth < 960) {
+      state.kdsPanel = state.kdsPanel === 'summary' ? null : 'summary';
+    } else {
+      state.kdsSummaryOpen = !state.kdsSummaryOpen;
+      localStorage.setItem('keng_kds_summary', state.kdsSummaryOpen ? '1' : '0');
+    }
     render(); return;
   }
   if (e.target.closest('[data-toggle-full]')) {
     state.kdsFullscreen = !state.kdsFullscreen;
     render(); return;
   }
-  if (e.target.closest('[data-toggle-autobump]')) {
-    state.kdsAutoBump = !state.kdsAutoBump;
-    localStorage.setItem('keng_fkds_autobump', state.kdsAutoBump ? '1' : '0');
+  const sth = e.target.closest('[data-set-theme]');
+  if (sth) {
+    state.kdsDark = sth.dataset.setTheme === 'dark';
+    localStorage.setItem('keng_kds_theme', state.kdsDark ? 'dark' : 'light');
     render(); return;
   }
-  const sd = e.target.closest('[data-set-dark]');
-  if (sd) { state.kdsDark = sd.dataset.setDark === '1'; localStorage.setItem('keng_fkds_dark', state.kdsDark ? '1' : '0'); render(); return; }
   const sf = e.target.closest('[data-set-font]');
-  if (sf) { state.kdsFont = sf.dataset.setFont; localStorage.setItem('keng_fkds_font', state.kdsFont); render(); return; }
+  if (sf) { state.kdsFont = sf.dataset.setFont; localStorage.setItem('keng_kds_font', state.kdsFont); render(); return; }
   const sw = e.target.closest('[data-set-warn]');
-  if (sw) { state.kdsWarnMin = Number(sw.dataset.setWarn); localStorage.setItem('keng_fkds_warn', String(state.kdsWarnMin)); render(); return; }
+  if (sw) { state.kdsWarnMin = Number(sw.dataset.setWarn); localStorage.setItem('keng_kds_warn', String(state.kdsWarnMin)); render(); return; }
   const sl = e.target.closest('[data-set-late]');
-  if (sl) { state.kdsLateMin = Number(sl.dataset.setLate); localStorage.setItem('keng_fkds_late', String(state.kdsLateMin)); render(); return; }
+  if (sl) { state.kdsLateMin = Number(sl.dataset.setLate); localStorage.setItem('keng_kds_late', String(state.kdsLateMin)); render(); return; }
 
   const si = e.target.closest('[data-strike-item]');
   if (si) {
@@ -1037,6 +985,7 @@ root.addEventListener('click', async e => {
     try {
       const res = await api(`/api/kds/rounds/${roundId}/recall`, { method: 'POST' });
       state.kdsPanel = null;
+      state.kdsSub = 'active';
       showToast(`Đã gọi lại ${res.recalled_count} món về bếp!`, 'ok');
       await Promise.all([loadPulse(), loadCurrentTab()]);
     } catch (err) { showToast(err.message, 'bad'); }
@@ -1061,7 +1010,6 @@ root.addEventListener('click', async e => {
     return;
   }
 
-  if (e.target.closest('[data-toggle-dark]')) { state.kdsDark = !state.kdsDark; localStorage.setItem('keng_fkds_dark', state.kdsDark ? '1' : '0'); render(); return; }
   if (e.target.closest('[data-toggle-sound]')) { state.soundOn = !state.soundOn; if (state.soundOn) playChime(); render(); return; }
 
   if (e.target.closest('[data-logout]')) {
@@ -1230,22 +1178,4 @@ root.addEventListener('input', e => {
 
 checkSession();
 setInterval(() => { if (document.visibilityState === 'visible') loadPulse(); }, 8000);
-setInterval(tickFreshTimers, 1000);
-document.addEventListener('keydown', e => {
-  if (state.tab !== 'kds' || state.kdsBrand !== 'qsr' || !state.authenticated) return;
-  if (/input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
-  if (/^[1-8]$/.test(e.key)) {
-    const idx = Number(e.key) - 1;
-    const keys = document.querySelectorAll('.qsr-numkeys .qsr-k');
-    if (keys[idx]) keys[idx].click();
-  } else if (e.key === 'ArrowRight') {
-    const n = document.querySelectorAll('.qsr-cell').length;
-    if (n) { state.qsrFocusIdx = (state.qsrFocusIdx + 1) % n; render(); }
-  } else if (e.key === 'ArrowLeft') {
-    const n = document.querySelectorAll('.qsr-cell').length;
-    if (n) { state.qsrFocusIdx = (state.qsrFocusIdx - 1 + n) % n; render(); }
-  } else if (e.key === 'Enter') {
-    const keys = document.querySelectorAll('.qsr-numkeys .qsr-k');
-    if (keys[state.qsrFocusIdx]) keys[state.qsrFocusIdx].click();
-  }
-});
+setInterval(tickKdsTimers, 1000);
