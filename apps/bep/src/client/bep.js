@@ -17,13 +17,15 @@ const state = {
   tab: 'duyet', // 'duyet' | 'kds' | 'bom' | 'menu'
   bomSub: 'stock', // 'stock' | 'recipes' | 'variance'
   station: 'all',
+  kdsView: 'tickets', // 'tickets' | 'grouped'
+  kdsHighlight: '',
   kdsDark: false,
   soundOn: false,
   lastRev: '',
   lastKdsPending: 0,
   pulse: { pending_approvals: 0, open_calls: 0, kds_pending: 0, low_stock_count: 0 },
   // data
-  overview: { settings: { require_approval: true, auto_86_from_bom: false }, open_calls: [], pending_rounds: [], active_sessions: [] },
+  overview: { settings: { require_approval: true, auto_86_from_bom: false }, open_calls: [], pending_rounds: [], active_sessions: [], all_tables: [] },
   kds: { counts: { bep_nuong: 0, bep_nong: 0, bep_lau: 0, bar: 0, total: 0 }, items: [] },
   bomStock: { kk_connected: false, out_count: 0, low_count: 0, items: [] },
   bomRecipes: { total_variants: 0, configured_count: 0, recipes: [] },
@@ -176,30 +178,153 @@ function renderDuyetTab() {
     </div>
   ` : `<div class="b-card b-empty" style="margin-bottom:10px">Không có đơn khách chờ duyệt. Khi khách quét QR gửi món, đơn sẽ hiện ngay tại đây.</div>`;
 
-  const tablesHtml = `
-    <div class="b-sec-head"><h3 class="b-sec-title">Bàn đang mở (${sessions.length})</h3></div>
-    ${sessions.length ? `<div class="b-grid cols-3">
-      ${sessions.map(s => `<div class="b-card">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong style="font-size:16px">${esc(s.table_name)}</strong>
-          <span class="b-tag ${s.status === 'payment_requested' ? 'warn' : 'info'}">${s.status === 'payment_requested' ? 'Gọi tính tiền' : 'Đang ăn'}</span>
-        </div>
-        <div class="b-sub" style="margin:4px 0">${esc(s.area)} · ${s.item_count} món</div>
-        <div style="font-size:18px;font-weight:800;color:var(--brand);margin:6px 0 10px">${fmtVnd(s.subtotal_vnd)}</div>
-        <div style="display:flex;gap:6px">
-          <a class="b-btn soft sm" style="flex:1;text-decoration:none" href="/menu/t/${encodeURIComponent(s.qr_token)}" target="_blank">Xem QR</a>
-          <button class="b-btn dark sm" style="flex:1" data-close-session="${s.id}">Đóng bàn</button>
-        </div>
-      </div>`).join('')}
-    </div>` : '<div class="b-card b-empty">Hiện chưa có bàn nào đang mở.</div>'}
+  const allTables = state.overview.all_tables || [];
+  const byArea = new Map();
+  for (const t of allTables) {
+    if (!byArea.has(t.area)) byArea.set(t.area, []);
+    byArea.get(t.area).push(t);
+  }
+  const tableTileState = t => {
+    if (t.open_calls_count > 0) return { cls: 'call', label: `🔔 ${t.open_calls_count} yêu cầu` };
+    if (t.pending_rounds_count > 0) return { cls: 'pending', label: `⏳ ${t.pending_rounds_count} chờ duyệt` };
+    if (t.session_status === 'payment_requested') return { cls: 'pay', label: `🧾 ${fmtVnd(t.subtotal_vnd)}` };
+    if (t.session_status === 'open') return { cls: 'open', label: `${fmtVnd(t.subtotal_vnd)}` };
+    return { cls: '', label: 'Trống' };
+  };
+  const floorPlanHtml = `
+    <div class="b-sec-head"><h3 class="b-sec-title">Sơ đồ bàn (${allTables.length})</h3></div>
+    <div class="b-fp-legend">
+      <span><i class="b-fp-dot" style="background:#D6D3D1"></i>Trống</span>
+      <span><i class="b-fp-dot" style="background:#16A34A"></i>Đang ăn</span>
+      <span><i class="b-fp-dot" style="background:#F59E0B"></i>Chờ duyệt</span>
+      <span><i class="b-fp-dot" style="background:#D9531E"></i>Gọi NV</span>
+      <span><i class="b-fp-dot" style="background:#EF4444"></i>Tính tiền</span>
+    </div>
+    ${[...byArea.entries()].map(([area, list]) => `
+      <div class="b-area-title">${esc(area)} (${list.length})</div>
+      <div class="b-fp-grid">
+        ${list.map(t => {
+          const st = tableTileState(t);
+          return `<button class="b-fp-tile ${st.cls}" data-open-table="${t.id}">
+            <div class="b-fp-name"><span>${esc(t.name)}</span>${t.item_count ? `<span class="b-sub">${t.item_count}m</span>` : ''}</div>
+            <div class="b-fp-meta">${st.label}</div>
+          </button>`;
+        }).join('')}
+      </div>
+    `).join('')}
   `;
 
-  return `${callsHtml}${roundsHtml}${tablesHtml}`;
+  return `${callsHtml}${roundsHtml}${floorPlanHtml}`;
+}
+
+function aggregateKdsItems(items) {
+  const map = new Map();
+  for (const it of items) {
+    const key = it.item_name;
+    if (!map.has(key)) {
+      map.set(key, {
+        item_name: it.item_name,
+        total_qty: 0,
+        oldest_at: it.created_at,
+        station: it.station,
+        ids: [],
+        not_started_ids: [],
+        working_ids: [],
+        mods: new Map(),
+        tables: new Map(),
+      });
+    }
+    const g = map.get(key);
+    g.total_qty += Number(it.qty) || 1;
+    if (Date.parse(it.created_at) < Date.parse(g.oldest_at)) g.oldest_at = it.created_at;
+    g.ids.push(it.id);
+    if (it.kds_status === 'moi') g.not_started_ids.push(it.id);
+    else if (it.kds_status === 'dang_lam') g.working_ids.push(it.id);
+    const modKey = [it.modifier_text, it.note].filter(Boolean).join(' · ') || 'Mặc định';
+    g.mods.set(modKey, (g.mods.get(modKey) || 0) + (Number(it.qty) || 1));
+    g.tables.set(it.table_name, (g.tables.get(it.table_name) || 0) + (Number(it.qty) || 1));
+  }
+  return [...map.values()].sort((a, b) => b.total_qty - a.total_qty || Date.parse(a.oldest_at) - Date.parse(b.oldest_at));
 }
 
 function renderKdsTab() {
   const { counts, items } = state.kds;
+  const groups = aggregateKdsItems(items);
   const stBtn = (id, label, cnt) => `<button class="b-pill-btn ${state.station === id ? 'active' : ''}" data-station="${id}">${label} <span>(${cnt})</span></button>`;
+  const shownItems = state.kdsHighlight ? items.filter(it => it.item_name === state.kdsHighlight) : items;
+
+  const allDayHtml = groups.length ? `<div class="b-allday-strip">
+    ${groups.map(g => {
+      const mins = minsSince(g.oldest_at);
+      const cls = mins >= 15 ? 'bad' : (mins >= 8 ? 'warn' : '');
+      const act = state.kdsHighlight === g.item_name ? 'active' : '';
+      return `<button class="b-allday-chip ${cls} ${act}" data-kds-hl="${esc(g.item_name)}">
+        <span class="b-allday-qty">${g.total_qty}</span>
+        <span class="b-allday-name">${esc(g.item_name)}</span>
+      </button>`;
+    }).join('')}
+  </div>` : '';
+
+  const bodyHtml = !items.length
+    ? '<div class="b-card b-empty">🎉 Bếp đang trống — chưa có món cần làm.</div>'
+    : state.kdsView === 'grouped'
+      ? `<div class="b-grid cols-3">
+          ${groups.map(g => {
+            const mins = minsSince(g.oldest_at);
+            const slaCls = mins >= 15 ? 'bad' : (mins >= 8 ? 'warn' : 'ok');
+            const targetIds = g.not_started_ids.length ? g.not_started_ids : g.ids;
+            const nextSt = g.not_started_ids.length ? 'dang_lam' : 'da_len';
+            const btnLbl = g.not_started_ids.length ? `▶ Làm tất cả (${g.not_started_ids.length} phiếu)` : `✓ Lên tất cả (${g.ids.length} phiếu)`;
+            return `<div class="b-card ${mins >= 15 ? 'urgent' : (g.working_ids.length ? 'warn' : '')}">
+              <div class="b-grp-head">
+                <div class="b-grp-bigqty">${g.total_qty}</div>
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:16px;font-weight:800;line-height:1.2">${esc(g.item_name)}</div>
+                  <div style="display:flex;gap:5px;margin-top:4px;align-items:center">
+                    <span class="b-tag info">${esc(STATION_LABELS[g.station] || g.station)}</span>
+                    <span class="b-sla ${slaCls}">${mins}p</span>
+                  </div>
+                </div>
+              </div>
+              <div class="b-grp-sub">
+                ${[...g.mods.entries()].map(([mk, q]) => `<div><strong>${q}×</strong> ${esc(mk)}</div>`).join('')}
+              </div>
+              <div class="b-grp-tables">
+                ${[...g.tables.entries()].map(([tb, q]) => `<span class="b-tag">${esc(tb)} ×${q}</span>`).join('')}
+              </div>
+              <button class="b-btn ${nextSt === 'dang_lam' ? 'primary' : 'ok'} full" style="margin-top:12px" data-kds-batch="${targetIds.join(',')}" data-next-st="${nextSt}">${btnLbl}</button>
+            </div>`;
+          }).join('')}
+        </div>`
+      : `<div class="b-grid cols-3">
+          ${shownItems.map(it => {
+            const mins = minsSince(it.created_at);
+            const slaCls = mins >= 15 ? 'bad' : (mins >= 8 ? 'warn' : 'ok');
+            const cardCls = mins >= 15 ? 'urgent' : (it.kds_status === 'dang_lam' ? 'warn' : '');
+            const nextStatus = it.kds_status === 'moi' ? 'dang_lam' : 'da_len';
+            const nextLabel = it.kds_status === 'moi' ? '▶ Bắt đầu làm' : '✓ Đã lên món';
+            return `<div class="b-card ${cardCls}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <strong style="font-size:16px">${esc(it.table_name)} · Đợt ${it.round_no}</strong>
+                <span class="b-sla ${slaCls}">${mins}p</span>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin:6px 0">
+                <span class="b-tag info">${esc(STATION_LABELS[it.station] || it.station)}</span>
+                ${it.is_combo_child ? '<span class="b-tag warn">Combo bung</span>' : ''}
+                <span class="b-tag">${esc(KDS_STATUS_LABELS[it.kds_status] || it.kds_status)}</span>
+              </div>
+              <div style="font-size:17px;font-weight:800;margin:6px 0">${it.qty}× ${esc(it.item_name)}</div>
+              ${it.variant_label && it.variant_label !== 'Tiêu chuẩn' ? `<div class="b-sub">${esc(it.variant_label)}</div>` : ''}
+              ${it.modifier_text ? `<div style="margin-top:4px;font-size:13px;font-weight:700;color:var(--brand)">• ${esc(it.modifier_text)}</div>` : ''}
+              ${it.note ? `<div style="margin-top:4px;font-size:13px;color:var(--warn);font-weight:700">Ghi chú: ${esc(it.note)}</div>` : ''}
+              <div style="display:grid;grid-template-columns:auto 1fr;gap:8px;margin-top:12px">
+                <button class="b-btn danger" data-open-cancel="${it.id}">Hủy</button>
+                <button class="b-btn ${it.kds_status === 'moi' ? 'primary' : 'ok'}" data-kds-next="${it.id}" data-next-st="${nextStatus}">${nextLabel}</button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>`;
+
   return `
     <div class="b-sec-head" style="margin-top:2px">
       <div class="b-pills">
@@ -209,39 +334,17 @@ function renderKdsTab() {
         ${stBtn('bep_lau', 'Lẩu', counts.bep_lau || 0)}
         ${stBtn('bar', 'Bar', counts.bar || 0)}
       </div>
-      <div style="display:flex;gap:6px">
-        <button class="b-btn soft sm" data-toggle-sound="1">${state.soundOn ? '🔊 Chuông Bật' : '🔇 Chuông Tắt'}</button>
-        <button class="b-btn soft sm" data-toggle-dark="1">${state.kdsDark ? '☀️ Sáng' : '🌙 Tối'}</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <div class="b-kds-mode">
+          <button class="${state.kdsView === 'tickets' ? 'active' : ''}" data-kds-view="tickets">Theo phiếu</button>
+          <button class="${state.kdsView === 'grouped' ? 'active' : ''}" data-kds-view="grouped">Gom theo món</button>
+        </div>
+        <button class="b-btn soft sm" data-toggle-sound="1">${state.soundOn ? '🔊' : '🔇'}</button>
+        <button class="b-btn soft sm" data-toggle-dark="1">${state.kdsDark ? '☀️' : '🌙'}</button>
       </div>
     </div>
-    ${items.length ? `<div class="b-grid cols-3">
-      ${items.map(it => {
-        const mins = minsSince(it.created_at);
-        const slaCls = mins >= 15 ? 'bad' : (mins >= 8 ? 'warn' : 'ok');
-        const cardCls = mins >= 15 ? 'urgent' : (it.kds_status === 'dang_lam' ? 'warn' : '');
-        const nextStatus = it.kds_status === 'moi' ? 'dang_lam' : 'da_len';
-        const nextLabel = it.kds_status === 'moi' ? '▶ Bắt đầu làm' : '✓ Đã lên món';
-        return `<div class="b-card ${cardCls}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <strong style="font-size:16px">${esc(it.table_name)} · Đợt ${it.round_no}</strong>
-            <span class="b-sla ${slaCls}">${mins}p</span>
-          </div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;margin:6px 0">
-            <span class="b-tag info">${esc(STATION_LABELS[it.station] || it.station)}</span>
-            ${it.is_combo_child ? '<span class="b-tag warn">Combo bung</span>' : ''}
-            <span class="b-tag">${esc(KDS_STATUS_LABELS[it.kds_status] || it.kds_status)}</span>
-          </div>
-          <div style="font-size:17px;font-weight:800;margin:6px 0">${it.qty}× ${esc(it.item_name)}</div>
-          ${it.variant_label && it.variant_label !== 'Tiêu chuẩn' ? `<div class="b-sub">${esc(it.variant_label)}</div>` : ''}
-          ${it.modifier_text ? `<div style="margin-top:4px;font-size:13px;font-weight:700;color:var(--brand)">• ${esc(it.modifier_text)}</div>` : ''}
-          ${it.note ? `<div style="margin-top:4px;font-size:13px;color:var(--warn);font-weight:700">Ghi chú: ${esc(it.note)}</div>` : ''}
-          <div style="display:grid;grid-template-columns:auto 1fr;gap:8px;margin-top:12px">
-            <button class="b-btn danger" data-open-cancel="${it.id}">Hủy</button>
-            <button class="b-btn ${it.kds_status === 'moi' ? 'primary' : 'ok'}" data-kds-next="${it.id}" data-next-st="${nextStatus}">${nextLabel}</button>
-          </div>
-        </div>`;
-      }).join('')}
-    </div>` : '<div class="b-card b-empty">🎉 Bếp đang trống — chưa có món cần làm.</div>'}
+    ${allDayHtml}
+    ${bodyHtml}
   `;
 }
 
@@ -357,6 +460,27 @@ function renderMenuTab() {
 
 function renderSheet() {
   if (!state.sheet) return '';
+  if (state.sheet.type === 'table') {
+    const t = state.sheet.table;
+    return `<div class="b-backdrop" data-close-sheet="1">
+      <div class="b-sheet" data-stop="1">
+        <div class="b-sheet-head"><span>${esc(t.name)} · ${esc(t.area)}</span><button data-close-sheet="1">×</button></div>
+        <div class="b-sheet-body">
+          <div class="b-kv-row">
+            <div class="b-kv"><span class="b-sub">Trạng thái</span><strong>${t.session_status ? (t.session_status === 'payment_requested' ? 'Tính tiền' : 'Đang ăn') : 'Trống'}</strong></div>
+            <div class="b-kv"><span class="b-sub">Số món</span><strong>${t.item_count}</strong></div>
+            <div class="b-kv"><span class="b-sub">Tạm tính</span><strong>${fmtVnd(t.subtotal_vnd)}</strong></div>
+          </div>
+          ${t.open_calls_count ? `<div class="b-tag bad" style="margin-top:10px">Đang có ${t.open_calls_count} yêu cầu gọi NV</div>` : ''}
+          ${t.pending_rounds_count ? `<div class="b-tag warn" style="margin-top:10px">Đang có ${t.pending_rounds_count} đợt chờ duyệt</div>` : ''}
+        </div>
+        <div class="b-sheet-foot">
+          <a class="b-btn soft" style="flex:1;text-decoration:none" href="/menu/t/${encodeURIComponent(t.qr_token)}" target="_blank">Mở Menu QR ↗</a>
+          ${t.session_id ? `<button class="b-btn dark" style="flex:1" data-close-session="${t.session_id}">Đóng bàn</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }
   if (state.sheet.type === 'cancel') {
     const it = state.sheet.item;
     return `<div class="b-backdrop" data-close-sheet="1">
@@ -474,7 +598,35 @@ root.addEventListener('click', async e => {
   if (bs) { state.bomSub = bs.dataset.bomSub; await loadCurrentTab(); return; }
 
   const st = e.target.closest('[data-station]');
-  if (st) { state.station = st.dataset.station; await loadCurrentTab(); return; }
+  if (st) { state.station = st.dataset.station; state.kdsHighlight = ''; await loadCurrentTab(); return; }
+
+  const kv = e.target.closest('[data-kds-view]');
+  if (kv) { state.kdsView = kv.dataset.kdsView; render(); return; }
+
+  const khl = e.target.closest('[data-kds-hl]');
+  if (khl) {
+    const name = khl.dataset.kdsHl;
+    state.kdsHighlight = state.kdsHighlight === name ? '' : name;
+    render(); return;
+  }
+
+  const kb = e.target.closest('[data-kds-batch]');
+  if (kb) {
+    const ids = kb.dataset.kdsBatch.split(',').map(Number).filter(Boolean);
+    try {
+      const res = await api('/api/kds/items/batch-status', { method: 'POST', body: { ids, status: kb.dataset.nextSt } });
+      showToast(`Đã cập nhật ${res.updated_count} phiếu!`, 'ok');
+      await Promise.all([loadPulse(), loadCurrentTab()]);
+    } catch (err) { showToast(err.message, 'bad'); }
+    return;
+  }
+
+  const ot = e.target.closest('[data-open-table]');
+  if (ot) {
+    const tbl = (state.overview.all_tables || []).find(x => x.id === Number(ot.dataset.openTable));
+    if (tbl) { state.sheet = { type: 'table', table: tbl }; render(); }
+    return;
+  }
 
   if (e.target.closest('[data-toggle-dark]')) { state.kdsDark = !state.kdsDark; render(); return; }
   if (e.target.closest('[data-toggle-sound]')) { state.soundOn = !state.soundOn; if (state.soundOn) playChime(); render(); return; }
@@ -518,6 +670,7 @@ root.addEventListener('click', async e => {
   if (cl) {
     try {
       await api(`/api/sessions/${cl.dataset.closeSession}/close`, { method: 'POST' });
+      state.sheet = null;
       showToast('Đã đóng bàn', 'ok');
       await Promise.all([loadPulse(), loadCurrentTab()]);
     } catch (err) { showToast(err.message, 'bad'); }

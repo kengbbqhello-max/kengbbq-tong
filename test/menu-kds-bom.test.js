@@ -132,3 +132,36 @@ test('chế độ đẩy thẳng bếp + gọi nhân viên (Đổi vỉ) + báo 
   assert.equal(varRes.kk_closes_connected, true);
   assert.ok(varRes.rows.length > 0);
 });
+
+test('overview trả về all_tables cho Sơ đồ bàn và batch-status cập nhật KDS theo mẻ', async () => {
+  const ov = await (await req('GET', '/bep/api/overview?branch_id=1', { cookie: staffCookie })).json();
+  assert.ok(Array.isArray(ov.all_tables));
+  assert.equal(ov.all_tables.length, 8);
+  const b02 = ov.all_tables.find(t => t.qr_token === 'cn1-b02');
+  assert.ok(b02);
+  assert.equal(b02.session_status, 'open');
+  assert.equal(b02.open_calls_count, 0);
+
+  // Mở lại chế độ đẩy thẳng và đặt 2 món mới để test batch-status
+  const mData = await (await req('GET', '/menu/api/table/cn1-b03')).json();
+  const combo = mData.menu.items.find(it => it.slug === 'combo-169k');
+  const ord = await (await req('POST', '/menu/api/table/cn1-b03/order', {
+    body: { items: [{ variant_id: combo.variants[0].id, qty: 1 }] },
+  })).json();
+  assert.equal(ord.approval_status, 'da_duyet');
+
+  const kds = await (await req('GET', '/bep/api/kds/queue?branch_id=1&station=bep_nuong', { cookie: staffCookie })).json();
+  const targetIds = kds.items.slice(0, 2).map(x => x.id);
+  const parentId = kds.items[0].parent_order_item_id;
+  assert.ok(targetIds.length >= 2);
+
+  const bRes = await req('POST', '/bep/api/kds/items/batch-status', {
+    cookie: staffCookie,
+    body: { ids: targetIds, status: 'dang_lam' },
+  });
+  assert.equal(bRes.status, 200);
+  const bd = await bRes.json();
+  assert.equal(bd.updated_count, targetIds.length);
+  const pRow = await db.get('SELECT kds_status FROM bep_order_items WHERE id = ?', parentId);
+  assert.equal(pRow.kds_status, 'dang_lam');
+});

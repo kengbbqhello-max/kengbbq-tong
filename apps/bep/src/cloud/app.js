@@ -428,9 +428,9 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
       return json({ branch_id: branchId, ...row, low_stock_count: lowStockCount, out_stock_count: stock.out_count, rev }, 200, hdr);
     }
 
-    // GET /api/overview (Duyệt & Bàn tab)
+    // GET /api/overview (Duyệt & Sơ đồ Bàn)
     if (method === 'GET' && path === '/api/overview') {
-      const [settings, calls, pendingRounds, sessions] = await Promise.all([
+      const [settings, calls, pendingRounds, sessions, rawTables] = await Promise.all([
         getBranchSettings(db, branchId),
         db.all(
           `SELECT c.*, t.table_code, t.name AS table_name, t.area
@@ -454,14 +454,41 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
                   COALESCE((SELECT SUM((oi.unit_price_vnd + oi.modifier_price_vnd) * oi.qty)::bigint
                     FROM bep_order_items oi WHERE oi.session_id = s.id AND oi.is_combo_child = false AND oi.kds_status NOT IN ('da_huy')), 0) AS subtotal_vnd,
                   COALESCE((SELECT SUM(oi.qty)::int
-                    FROM bep_order_items oi WHERE oi.session_id = s.id AND oi.is_combo_child = false AND oi.kds_status NOT IN ('da_huy')), 0) AS item_count
+                    FROM bep_order_items oi WHERE oi.session_id = s.id AND oi.is_combo_child = false AND oi.kds_status NOT IN ('da_huy')), 0) AS item_count,
+                  COALESCE((SELECT count(*)::int FROM bep_order_rounds r WHERE r.session_id = s.id AND r.approval_status = 'cho_duyet'), 0) AS pending_rounds_count
            FROM bep_table_sessions s
            JOIN bep_tables t ON t.id = s.table_id
            WHERE s.branch_id = ? AND s.status IN ('open','payment_requested')
            ORDER BY s.opened_at ASC`,
           branchId,
         ),
+        db.all(
+          `SELECT t.id, t.table_code, t.name, t.area, t.qr_token,
+                  (SELECT count(*)::int FROM bep_service_calls c WHERE c.table_id = t.id AND c.status = 'open') AS open_calls_count
+           FROM bep_tables t
+           WHERE t.branch_id = ? AND t.active = true
+           ORDER BY t.area, t.table_code`,
+          branchId,
+        ),
       ]);
+
+      const sessByTableId = new Map(sessions.map(s => [s.table_id, s]));
+      const allTables = rawTables.map(t => {
+        const s = sessByTableId.get(t.id);
+        return {
+          id: t.id,
+          table_code: t.table_code,
+          name: t.name,
+          area: t.area,
+          qr_token: t.qr_token,
+          session_id: s?.id || null,
+          session_status: s?.status || null,
+          subtotal_vnd: Number(s?.subtotal_vnd) || 0,
+          item_count: Number(s?.item_count) || 0,
+          pending_rounds_count: Number(s?.pending_rounds_count) || 0,
+          open_calls_count: Number(t.open_calls_count) || 0,
+        };
+      });
 
       let pendingItems = [];
       if (pendingRounds.length) {
@@ -483,6 +510,7 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
         open_calls: calls,
         pending_rounds: pendingRounds.map(r => ({ ...r, items: itemsByRound.get(r.id) || [] })),
         active_sessions: sessions.map(s => ({ ...s, subtotal_vnd: Number(s.subtotal_vnd) || 0 })),
+        all_tables: allTables,
       }, 200, hdr);
     }
 
@@ -605,6 +633,53 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
         ? allRows.filter(r => r.station === station)
         : allRows;
       return json({ branch_id: branchId, station: station || 'all', counts, items, server_now: new Date().toISOString() }, 200, hdr);
+    }
+
+    // POST /api/kds/items/batch-status (Gom theo món -> 1 chạm cập nhật cả mẻ)
+    if (method === 'POST' && path === '/api/kds/items/batch-status') {
+      const body = await readJson(req);
+      const nextStatus = optStr(body.status || body.kds_status, 20);
+      if (!VALID_KDS_STATUS.has(nextStatus)) throw new HttpError(400, 'Trạng thái không hợp lệ');
+      const ids = Array.isArray(body.ids)
+        ? [...new Set(body.ids.map(Number).filter(n => Number.isInteger(n) && n > 0))]
+        : [];
+      if (!ids.length) throw new HttpError(400, 'Thiếu danh sách ID món');
+
+      const out = await db.tx(async tx => {
+        const rows = await tx.all(
+          `SELECT oi.id, oi.parent_order_item_id, oi.kds_status, r.approval_status
+           FROM bep_order_items oi
+           JOIN bep_order_rounds r ON r.id = oi.round_id
+           WHERE oi.id = ANY(?) FOR UPDATE`,
+          ids,
+        );
+        const valid = rows.filter(r => r.approval_status === 'da_duyet' && r.kds_status !== 'da_huy' && r.kds_status !== 'cho_duyet');
+        if (!valid.length) return { updated_count: 0, status: nextStatus };
+
+        const validIds = valid.map(r => r.id);
+        await tx.run(
+          'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ANY(?)',
+          nextStatus, validIds,
+        );
+
+        const parentIds = [...new Set(valid.map(r => r.parent_order_item_id).filter(Boolean))];
+        for (const pid of parentIds) {
+          const sibs = await tx.all(
+            "SELECT kds_status FROM bep_order_items WHERE parent_order_item_id = ? AND kds_status <> 'da_huy'",
+            pid,
+          );
+          if (sibs.length) {
+            const allDone = sibs.every(s => s.kds_status === 'da_len');
+            const anyWork = sibs.some(s => s.kds_status === 'dang_lam' || s.kds_status === 'da_len');
+            await tx.run(
+              'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ?',
+              allDone ? 'da_len' : (anyWork ? 'dang_lam' : 'moi'), pid,
+            );
+          }
+        }
+        return { updated_count: validIds.length, status: nextStatus };
+      });
+      return json(out, 200, hdr);
     }
 
     // PATCH /api/kds/items/:id/status
