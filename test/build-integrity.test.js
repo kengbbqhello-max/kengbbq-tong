@@ -11,12 +11,12 @@ import { TARGETS } from '../build.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 
-test('không chứa code POS/BOM/HĐĐT của kengbbq-app', () => {
-  for (const forbidden of ['pos-view', 'kds-view', 'einvoice', 'bom-inventory', 'menu-seed', 'vietqr']) {
+test('không chứa code HĐĐT/thuế/VietQR của kengbbq-app', () => {
+  for (const forbidden of ['einvoice', 'vietqr', 'tax']) {
     assert.ok(!existsSync(join(ROOT, 'src', forbidden)), `Không được có ${forbidden}`);
   }
   const appDirs = readdirSync(join(ROOT, 'apps'));
-  assert.deepEqual(appDirs.sort(), ['khachhang', 'kiemkho', 'nhansu', 'order', 'taichinh', 'tong']);
+  assert.deepEqual(appDirs.sort(), ['bep', 'khachhang', 'kiemkho', 'nhansu', 'order', 'taichinh', 'tong']);
 });
 
 test('dist/ chứa đủ 8 phân hệ và mọi HTML đều có prefix + asset tồn tại', () => {
@@ -42,7 +42,7 @@ test('dist/ chứa đủ 8 phân hệ và mọi HTML đều có prefix + asset t
   }
 });
 
-test('9 PWA manifest có id/scope/start_url độc lập và icon tồn tại', () => {
+test('11 PWA manifest có id/scope/start_url độc lập và icon tồn tại', () => {
   const manifestPaths = [
     'tong/manifest.webmanifest',
     'tong/manifest-dashboard.webmanifest',
@@ -53,6 +53,8 @@ test('9 PWA manifest có id/scope/start_url độc lập và icon tồn tại', 
     'nv/manifest.webmanifest',
     'tong-kho/manifest.webmanifest',
     'order/manifest.webmanifest',
+    'menu/manifest.webmanifest',
+    'bep/manifest.webmanifest',
   ];
   const ids = new Set();
   for (const rel of manifestPaths) {
@@ -93,7 +95,7 @@ test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kh
     assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
   }
   const redirects = readFileSync(join(DIST, '_redirects'), 'utf8');
-  for (const rule of ['/tong/dashboard /_spa/tong-dash/ 200', '/tong/chi-nhanh /_spa/tong/ 200', '/tc/doanh-thu /_spa/tc/ 200', '/kk/ton-kho /_spa/kk/ 200', '/kh/booking /_spa/kh/ 200', '/nhansu/bang-cong /_spa/nhansu/ 200', '/nv/lich-ca /_spa/nv/ 200']) {
+  for (const rule of ['/tong/dashboard /_spa/tong-dash/ 200', '/tong/chi-nhanh /_spa/tong/ 200', '/tc/doanh-thu /_spa/tc/ 200', '/kk/ton-kho /_spa/kk/ 200', '/kh/booking /_spa/kh/ 200', '/nhansu/bang-cong /_spa/nhansu/ 200', '/nv/lich-ca /_spa/nv/ 200', '/menu/t/* /_spa/menu/ 200', '/bep/kds /_spa/bep/ 200']) {
     assert.ok(redirects.includes(rule), `Thiếu SPA fallback rule: ${rule}`);
   }
   assert.ok(!/^\/(tong|tc|kk|kh|nhansu|nv)\/\*/m.test(redirects), 'Không dùng wildcard /* đè lên file tĩnh');

@@ -9,6 +9,7 @@ import { citext } from '@electric-sql/pglite/contrib/citext';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { wrapPglite, pgliteParsers } from './src/pg.js';
 import { createUnifiedApp } from './src/gateway.js';
+import { seedMenuCatalog, seedDemoBomAndStock } from './apps/bep/src/cloud/seed.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(__dirname, 'dist');
@@ -63,6 +64,7 @@ export const SQL_ORDER = [
   'apps/tong/supabase/07-toi-uu-index-va-timeout.sql',
   'apps/tong/supabase/08-sua-index-va-session-revoke.sql',
   'apps/tong/supabase/09-ma-pin.sql',
+  'apps/bep/supabase/01-tao-bang-menu-kds-bom.sql',
 ];
 
 export async function initDemoDb() {
@@ -101,6 +103,10 @@ export async function initDemoDb() {
   await db.run("INSERT INTO tc_branches (id, name, address, active) VALUES (1, 'Kẻng BBQ Quận 1', '12 Lê Lợi', 1) ON CONFLICT (id) DO NOTHING");
   await db.run("INSERT INTO tc_users (username, name, pass, role, active) VALUES ('admin', 'Admin Tài Chính', ?, 'quanly', 1) ON CONFLICT (username) DO NOTHING", pw);
 
+  // Seed thực đơn QR 156 món / 198 biến thể / 8 Combo + bàn QR + nguyên liệu/BOM mẫu cho demo
+  await seedMenuCatalog(db, { tablesPerBranch: 8 });
+  await seedDemoBomAndStock(db, { branchId: 1 });
+
   return { pg, db };
 }
 
@@ -116,7 +122,7 @@ function serveStatic(req) {
     else {
       const firstSeg = rel.split('/')[0];
       if (rel === 'tong/dashboard') full = join(DIST, 'tong/dashboard.html');
-      else if (['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv'].includes(firstSeg)) full = join(DIST, firstSeg, 'index.html');
+      else if (['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv', 'menu', 'bep'].includes(firstSeg)) full = join(DIST, firstSeg, 'index.html');
       else return new Response('Not found', { status: 404 });
     }
   }

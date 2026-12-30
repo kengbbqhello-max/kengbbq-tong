@@ -17,9 +17,11 @@ export const TARGETS = [
   { app: 'nhansu',    args: ['staff'], dir: 'nv',       prefix: '/nv' },
   { app: 'order',     args: ['admin'], dir: 'tong-kho', prefix: '/tong-kho' },
   { app: 'order',     args: ['shop'],  dir: 'order',    prefix: '/order' },
+  { app: 'bep',       args: ['menu'],  dir: 'menu',     prefix: '/menu' },
+  { app: 'bep',       args: ['bep'],   dir: 'bep',      prefix: '/bep' },
 ];
 
-const SPA_PREFIXES = new Set(['/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv']);
+const SPA_PREFIXES = new Set(['/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv', '/menu', '/bep']);
 
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -240,7 +242,7 @@ export function buildAll() {
 
   // Tạo shell dự phòng ngoài prefix để Cloudflare Pages _redirects không bị loop khi rewrite Clean URL (0 Worker, 100% CDN)
   const spaDir = join(DIST, '_spa');
-  for (const spa of ['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv']) {
+  for (const spa of ['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv', 'menu', 'bep']) {
     const targetDir = join(spaDir, spa);
     mkdirSync(targetDir, { recursive: true });
     cpSync(join(DIST, spa, 'index.html'), join(targetDir, 'index.html'));
@@ -256,10 +258,12 @@ export function buildAll() {
     kh: ['tong-quan', 'booking', 'feedback', 'thong-ke', 'cai-dat'],
     nhansu: ['tong-quan', 'duyet', 'xep-ca', 'bang-cong', 'bang-luong', 'nhan-vien', 'danh-gia', 'feedback-khach', 'gop-y', 'ca', 'cai-dat'],
     nv: ['trang-chu', 'dang-ky-ca', 'lich-ca', 'xin-duyet', 'danh-gia', 'feedback-khach', 'danh-gia-nhan-su', 'booking', 'gop-y'],
+    bep: ['duyet', 'kds', 'bom', 'menu-ban'],
   };
   const redirectLines = [
     '/ /tong/ 302',
     '/tong/dashboard /_spa/tong-dash/ 200',
+    '/menu/t/* /_spa/menu/ 200',
   ];
   for (const [spa, routes] of Object.entries(SPA_ROUTES)) {
     for (const r of routes) {
@@ -281,6 +285,8 @@ export function buildAll() {
       '/nv/api/*',
       '/tong-kho/api/*', '/tong-kho/internal/*', '/tong-kho/sso',
       '/order/api/*',
+      '/menu/api/*',
+      '/bep/api/*',
     ],
     exclude: [],
   }, null, 2), 'utf8');

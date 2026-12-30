@@ -1,0 +1,134 @@
+// Kiểm thử E2E luồng mMenu: Khách quét QR xem Menu -> Đặt món (Duyệt 1 chạm / Đẩy thẳng) -> Bếp KDS bung Combo -> Tính tồn kho BOM & Hoàn kho khi hủy -> Gọi NV.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { initDemoDb } from '../demo.mjs';
+import { createUnifiedApp } from '../src/gateway.js';
+
+const ORIGIN = 'https://kengbbq.pages.dev';
+const env = { SYNC_SECRET: 'test-sync', SESSION_SECRET: 'test-sess', DIRECT_PG: '1', SHEET_TEXT: '' };
+
+let pg, db, app, staffCookie = '';
+
+async function req(method, path, { body, cookie = '' } = {}) {
+  const headers = new Headers();
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  if (cookie) headers.set('Cookie', cookie);
+  return app.handle(new Request(ORIGIN + path, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  }), { db, assets: () => new Response('ok', { status: 200 }), waitUntil: p => Promise.resolve(p).catch(() => {}) });
+}
+
+before(async () => {
+  ({ pg, db } = await initDemoDb());
+  app = createUnifiedApp(env);
+  const login = await req('POST', '/bep/api/auth/login', { body: { username: 'tong', password: 'demo1234' } });
+  assert.equal(login.status, 200);
+  staffCookie = (login.headers.getSetCookie?.() || []).map(c => c.split(';')[0]).join('; ');
+  assert.ok(staffCookie.includes('sid_bep='));
+});
+
+after(async () => {
+  if (pg) await pg.close();
+});
+
+test('menu guest tải đủ 156 món / 8 Combo + modifier & upsell', async () => {
+  const res = await req('GET', '/menu/api/table/cn1-b01');
+  assert.equal(res.status, 200);
+  const d = await res.json();
+  assert.equal(d.table.qr_token, 'cn1-b01');
+  assert.equal(d.menu.items.length, 156);
+  const combo = d.menu.items.find(it => it.slug === 'combo-169k');
+  assert.ok(combo?.is_combo);
+  assert.ok(combo.modifier_groups.length > 0);
+  assert.ok(combo.upsell_slugs.length > 0);
+});
+
+test('luồng duyệt 1 chạm (kiểu mMenu) -> bung Combo KDS -> trừ tồn BOM -> hủy món tự hoàn BOM', async () => {
+  const mRes = await req('GET', '/menu/api/table/cn1-b01');
+  const mData = await mRes.json();
+  const combo = mData.menu.items.find(it => it.slug === 'combo-169k');
+  const variantId = combo.variants[0].id;
+
+  // Tồn kho BOM ban đầu của Ba chỉ heo (10 + 5 = 15 kg)
+  const stock0 = await (await req('GET', '/bep/api/bom/stock?branch_id=1', { cookie: staffCookie })).json();
+  const pork0 = stock0.items.find(x => x.code === 'NL-BA-CHI-HEO');
+  assert.equal(pork0.kk_avail_qty, 15);
+  assert.equal(pork0.bom_used_today, 0);
+
+  // Khách gửi đơn (mặc định require_approval = true -> cho_duyet, chưa trừ BOM)
+  const ordRes = await req('POST', '/menu/api/table/cn1-b01/order', {
+    body: { items: [{ variant_id: variantId, qty: 2, modifiers: ['Ít cay', 'Thêm sốt phô mai'] }], note: 'Ra nhanh' },
+  });
+  assert.equal(ordRes.status, 201);
+  const ord = await ordRes.json();
+  assert.equal(ord.approval_status, 'cho_duyet');
+
+  const stockPending = await (await req('GET', '/bep/api/bom/stock?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(stockPending.items.find(x => x.code === 'NL-BA-CHI-HEO').bom_used_today, 0);
+
+  // Nhân viên duyệt 1 chạm -> đẩy bếp + bung 7 dòng con Combo + trừ BOM (2 * 0.18 * 1.05 = 0.378 kg)
+  const appRes = await req('POST', `/bep/api/rounds/${ord.round_id}/approve`, { cookie: staffCookie });
+  assert.equal(appRes.status, 200);
+
+  const kds = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(kds.items.length, 7, 'Combo 169K phải bung đủ 7 món con ra trạm bếp');
+  assert.ok(kds.counts.bep_nuong > 0 && kds.counts.bep_nong > 0);
+
+  const stockAfter = await (await req('GET', '/bep/api/bom/stock?branch_id=1', { cookie: staffCookie })).json();
+  const porkAfter = stockAfter.items.find(x => x.code === 'NL-BA-CHI-HEO');
+  assert.ok(Math.abs(porkAfter.bom_used_today - 0.378) < 0.002, `Expected 0.378 kg, got ${porkAfter.bom_used_today}`);
+  assert.ok(Math.abs(porkAfter.est_remaining_qty - 14.622) < 0.002);
+
+  // Chuyển trạng thái KDS (moi -> dang_lam -> da_len)
+  const firstChild = kds.items[0];
+  const stRes = await req('PATCH', `/bep/api/kds/items/${firstChild.id}/status`, { cookie: staffCookie, body: { status: 'dang_lam' } });
+  assert.equal(stRes.status, 200);
+  const parentRow = await db.get('SELECT kds_status FROM bep_order_items WHERE id = ?', firstChild.parent_order_item_id);
+  assert.equal(parentRow.kds_status, 'dang_lam');
+
+  // Hủy dòng cha Combo -> hủy hết dòng con + tự hoàn toàn bộ BOM
+  const cRes = await req('POST', `/bep/api/kds/items/${firstChild.parent_order_item_id}/cancel`, {
+    cookie: staffCookie,
+    body: { reason: 'Khách đổi món' },
+  });
+  assert.equal(cRes.status, 200);
+  const stockRestored = await (await req('GET', '/bep/api/bom/stock?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(stockRestored.items.find(x => x.code === 'NL-BA-CHI-HEO').bom_used_today, 0);
+});
+
+test('chế độ đẩy thẳng bếp + gọi nhân viên (Đổi vỉ) + báo hết món real-time', async () => {
+  // Tắt require_approval -> đẩy thẳng bếp
+  const sRes = await req('PUT', '/bep/api/settings', { cookie: staffCookie, body: { require_approval: false } });
+  assert.equal(sRes.status, 200);
+
+  const mData = await (await req('GET', '/menu/api/table/cn1-b02')).json();
+  const pepsi = mData.menu.items.find(it => it.slug === 'pepsi');
+  const ordRes = await req('POST', '/menu/api/table/cn1-b02/order', {
+    body: { items: [{ variant_id: pepsi.variants[0].id, qty: 2 }] },
+  });
+  assert.equal(ordRes.status, 201);
+  const ord = await ordRes.json();
+  assert.equal(ord.approval_status, 'da_duyet');
+
+  // Gọi nhân viên đổi vỉ nướng
+  const callRes = await req('POST', '/menu/api/table/cn1-b02/call', { body: { call_type: 'doi_vi' } });
+  assert.equal(callRes.status, 201);
+  const ov = await (await req('GET', '/bep/api/overview?branch_id=1', { cookie: staffCookie })).json();
+  assert.ok(ov.open_calls.some(c => c.call_type === 'doi_vi'));
+
+  // Xử lý xong yêu cầu
+  const callId = ov.open_calls.find(c => c.call_type === 'doi_vi').id;
+  assert.equal((await req('POST', `/bep/api/calls/${callId}/resolve`, { cookie: staffCookie })).status, 200);
+
+  // Báo hết món -> khách không đặt được nữa
+  await req('PATCH', `/bep/api/menu-manage/items/${pepsi.id}/stock`, { cookie: staffCookie, body: { in_stock: false } });
+  const blocked = await req('POST', '/menu/api/table/cn1-b02/order', { body: { items: [{ variant_id: pepsi.variants[0].id, qty: 1 }] } });
+  assert.equal(blocked.status, 409);
+
+  // Đối chiếu hao hụt BOM vs kk_closes
+  const varRes = await (await req('GET', '/bep/api/bom/variance?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(varRes.kk_closes_connected, true);
+  assert.ok(varRes.rows.length > 0);
+});

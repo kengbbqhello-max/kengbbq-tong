@@ -9,6 +9,7 @@ import { createApp as createKkApp } from '../apps/kiemkho/src/cloud/app.js';
 import { createApp as createKhApp } from '../apps/khachhang/src/cloud/app.js';
 import { createApp as createNvApp } from '../apps/nhansu/src/cloud/app.js';
 import { handle as orderHandle } from '../apps/order/src/cloud/handler.js';
+import { createBepApp } from '../apps/bep/src/cloud/app.js';
 
 export const INTERNAL_ORIGIN = 'https://internal.keng.local';
 
@@ -18,6 +19,8 @@ export const MOUNTS = [
   { prefix: '/nhansu',   id: 'nhansu',    app: 'nhansu',    mode: 'admin' },
   { prefix: '/order',    id: 'order',     app: 'order',     mode: 'shop'  },
   { prefix: '/tong',     id: 'tong',      app: 'tong',      mode: 'hub'   },
+  { prefix: '/menu',     id: 'menu',      app: 'bep',       mode: 'guest' },
+  { prefix: '/bep',      id: 'bep',       app: 'bep',       mode: 'admin' },
   { prefix: '/tc',       id: 'taichinh',  app: 'taichinh',  mode: 'app'   },
   { prefix: '/kk',       id: 'kiemkho',   app: 'kiemkho',   mode: 'app'   },
   { prefix: '/kh',       id: 'khachhang', app: 'khachhang', mode: 'app'   },
@@ -100,6 +103,8 @@ export function createUnifiedApp(env = {}) {
   let kkApp = null;
   let khApp = null;
   let nvStaffApp = null;
+  let bepApp = null;
+  const getBep = () => (bepApp ??= createBepApp({ syncSecret, sessionSecret }));
   const nvAdminByOrigin = new Map();
   const orderCacheByOrigin = new Map();
 
@@ -207,6 +212,9 @@ export function createUnifiedApp(env = {}) {
         });
         break;
       }
+      case 'bep':
+        res = await getBep().handle(strippedReq, { db, assets: prefixedAssets, waitUntil }, mount.mode);
+        break;
       default:
         return new Response('Not found', { status: 404 });
     }

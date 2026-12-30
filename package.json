@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node build.mjs",
     "demo": "node demo.mjs",
-    "test": "node --test test/build-integrity.test.js test/gateway.test.js"
+    "test": "node --test test/build-integrity.test.js test/gateway.test.js test/menu-kds-bom.test.js"
   },
   "dependencies": {
     "pg": "^8.23.1",
