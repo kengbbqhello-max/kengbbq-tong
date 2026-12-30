@@ -113,7 +113,12 @@ function serveStatic(req) {
   if (!existsSync(full) || statSync(full).isDirectory()) {
     if (existsSync(full + '.html')) full += '.html';
     else if (existsSync(join(full, 'index.html'))) full = join(full, 'index.html');
-    else return new Response('Not found', { status: 404 });
+    else {
+      const firstSeg = rel.split('/')[0];
+      if (rel === 'tong/dashboard') full = join(DIST, 'tong/dashboard.html');
+      else if (['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv'].includes(firstSeg)) full = join(DIST, firstSeg, 'index.html');
+      else return new Response('Not found', { status: 404 });
+    }
   }
   const ext = extname(full).toLowerCase();
   const data = readFileSync(full);

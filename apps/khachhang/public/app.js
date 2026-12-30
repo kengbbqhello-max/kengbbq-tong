@@ -3605,8 +3605,8 @@ async function boot() {
   async function route() {
     if (loggingOut) return;
     stopLive(); cleanupViewMotion(); activeRedraw = null;
-    let id = location.hash.replace(/^#\/?/, '').split('?')[0];
-    const home = items[0].id; if (!ids.has(id)) { if (id) return (location.hash = '#/' + home); id = home; }
+    let id = window.__KENG_PATH ? window.__KENG_PATH() : location.hash.replace(/^#\/?/, '').split('?')[0];
+    const home = items[0].id; if (!ids.has(id)) { if (id) return window.__KENG_GO ? window.__KENG_GO(home, true) : (location.hash = '#/' + home); id = home; }
     currentRouteId = id;
     const nextIdx = items.findIndex(i => i.id === id);
     const forward = nextIdx >= prevRouteIdx;

@@ -47,7 +47,8 @@ bootApp({
 // Lịch ca và Booking tự cập nhật: mỗi 60 giây và khi mở lại app (quản lý đổi lịch là thấy ngay).
 const refresh = () => {
   if (!pagesP) return;
-  const key = { '#/lich-ca': 'lichCa', '#/booking': 'booking' }[location.hash], view = document.querySelector('#view');
+  const curH = window.__KENG_HASH ? window.__KENG_HASH() : location.hash;
+  const key = { '#/lich-ca': 'lichCa', '#/booking': 'booking' }[curH], view = document.querySelector('#view');
   if (key && view && !document.hidden && !document.querySelector('dialog[open]')) pagesP.then(m => m[key](view)).catch(() => {});
 };
 setInterval(refresh, 60000);

@@ -566,13 +566,13 @@ async function boot() {
       const t = e.target.closest('[data-pw],[data-logout],[data-more],[data-close]'); if (!t) return;
       if (t.hasAttribute('data-more')) return sh.showModal();
       if (t.hasAttribute('data-close') && t.closest('.sheet')) return sh.close();
-      if (t.hasAttribute('data-logout')) { clearCache(); await post('/api/auth/logout'); location.hash = ''; location.reload(); return; }
+      if (t.hasAttribute('data-logout')) { clearCache(); await post('/api/auth/logout'); if (window.__KENG_GO) window.__KENG_GO('', true); else location.hash = ''; location.reload(); return; }
       if (t.hasAttribute('data-pw')) { sh?.open && sh.close(); changePassword(); }
     });
     sh?.addEventListener('click', e => { if (e.target.closest('a')) sh.close(); });
     routeFn = async () => {
-      let id = location.hash.replace(/^#\/?/, '').split('?')[0];
-      if (!ids.has(id)) { if (id) return (location.hash = '#/' + home); id = home; }
+      let id = window.__KENG_PATH ? window.__KENG_PATH() : location.hash.replace(/^#\/?/, '').split('?')[0];
+      if (!ids.has(id)) { if (id) return window.__KENG_GO ? window.__KENG_GO(home, true) : (location.hash = '#/' + home); id = home; }
       const seq = ++painting;
       routeAc?.abort();
       routeAc = new AbortController();

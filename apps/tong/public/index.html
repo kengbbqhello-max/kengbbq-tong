@@ -132,10 +132,10 @@ function mountShell() {
       <div class="who"><b style="color:#fff;display:block">${esc(me.user.name)}</b>${mgr ? '' : `<button class="sm" id="sec" style="margin-top:4px">Bảo mật ${me.user.otp ? '(2 bước: bật)' : ''}</button> `}<button class="sm" id="out" style="margin-top:4px">Đăng xuất</button></div></div>
     <nav class="hub-nav">${mgr ? '' : tab('trang', 'Trang quản trị') + tab('chi-nhanh', 'Chi nhánh') + tab('tai-khoan', 'Tài khoản quản lý') + tab('quan-ly-cn', 'Quản lý chi nhánh') + (me.user.username === 'tong' ? tab('quan-tri', 'Quản trị tổng') + tab('sao-luu', 'Sao lưu') : '')}</nav><div id="page"></div></div>`;
   if ($('#sec')) $('#sec').onclick = security;
-  $('#out').onclick = async () => { clearAllClientCache(); await api('/api/logout', {}); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { clearAllClientCache(); await api('/api/logout', {}); if (window.__KENG_GO) window.__KENG_GO('', true); else location.hash = ''; location.reload(); };
   let hoverT;
   const pfEl = a => {
-    const h = (a?.getAttribute('href') || '').replace(/^#\/?/, '');
+    const h = (window.__KENG_BASE ? (a?.getAttribute('href') || '').slice(window.__KENG_BASE.length) : (a?.getAttribute('href') || '')).replace(/^#?\/?/, '');
     if (h === 'dashboard') swrPrefetch(`/api/dashboard?days=${dbDays}&branch=${dbBranch}`);
     else if (h === 'chi-nhanh') swrPrefetch('/api/branches');
     else if (h === 'tai-khoan') { swrPrefetch('/api/accounts'); swrPrefetch('/api/branches'); }
@@ -153,7 +153,7 @@ async function renderRoute() {
   if (!me || !shellMounted) return;
   const seq = ++routeSeq;
   const mgr = me.user.kind === 'manager';
-  const route = mgr ? 'trang' : (location.hash.replace(/^#\/?/, '') || 'trang');
+  const route = mgr ? 'trang' : ((window.__KENG_PATH ? window.__KENG_PATH() : location.hash.replace(/^#\/?/, '')) || 'trang');
   clearInterval(dbTimer); dbTimer = null;
   $('#hubWrap')?.classList.toggle('wide', route === 'dashboard');
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === route));

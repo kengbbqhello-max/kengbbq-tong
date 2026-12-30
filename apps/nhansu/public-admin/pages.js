@@ -37,12 +37,12 @@ let dashDays = 7;
 // Hiện ngay số lần trước (khóa thao tác) rồi vẽ lại bằng số mới, để khỏi ngồi chờ.
 let seq = 0;
 async function cachedFirst(el, url, paint) {
-  const n = ++seq, here = location.hash;
+  const n = ++seq, here = window.__KENG_HASH ? window.__KENG_HASH() : location.hash;
   await swrGet(url, {
     freshMs: 10_000,
     signal: ctx.signal,
     onData(d, stale) {
-      if (n !== seq || location.hash !== here) return;
+      if (n !== seq || (window.__KENG_HASH ? window.__KENG_HASH() : location.hash) !== here) return;
       paint(d);
       if (stale) {
         [...el.children].forEach(c => (c.inert = true));

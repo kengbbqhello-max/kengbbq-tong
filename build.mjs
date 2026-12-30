@@ -19,10 +19,22 @@ export const TARGETS = [
   { app: 'order',     args: ['shop'],  dir: 'order',    prefix: '/order' },
 ];
 
+const SPA_PREFIXES = new Set(['/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv']);
+
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function makeShim(prefix) {
-  return `<script>(()=>{const B=${JSON.stringify(prefix)},P=x=>{if(typeof x!=="string")return x;if(!x.startsWith("/")||x.startsWith("//")||x===B||x.startsWith(B+"/"))return x;return x==="/"?B+"/":B+x;};window.__KENG_BASE=B;window.__KENG_URL=P;const F=window.fetch.bind(window);window.fetch=(i,o)=>{if(typeof i==="string"&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i))i=P(i);else if(i instanceof URL&&i.origin===location.origin&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i.pathname))i=new URL(P(i.pathname)+i.search+i.hash,i.origin);return F(i,o);};})();</script>`;
+  const baseShim = `const B=${JSON.stringify(prefix)},P=x=>{if(typeof x!=="string")return x;if(!x.startsWith("/")||x.startsWith("//")||x===B||x.startsWith(B+"/"))return x;return x==="/"?B+"/":B+x;};window.__KENG_BASE=B;window.__KENG_URL=P;const F=window.fetch.bind(window);window.fetch=(i,o)=>{if(typeof i==="string"&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i))i=P(i);else if(i instanceof URL&&i.origin===location.origin&&/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/sso(\\?|$)/.test(i.pathname))i=new URL(P(i.pathname)+i.search+i.hash,i.origin);return F(i,o);};`;
+  const cleanUrlShim = SPA_PREFIXES.has(prefix)
+    ? `const C=s=>{let p=String(s||"").split("?")[0];if(p.startsWith(B))p=p.slice(B.length);p=p.replace(/^#?\\/+/,"").replace(/\\/+$/,"").replace(/\\.html$/,"");return p;};`
+      + `if(location.hash&&location.hash.startsWith("#/")){const h=location.hash.slice(2).replace(/^\\/+/,"");history.replaceState(null,"",h?B+"/"+h:B+"/");}`
+      + `window.__KENG_PATH=()=>C(location.pathname);`
+      + `window.__KENG_HASH=()=>{const p=C(location.pathname);return p?"#/"+p:"";};`
+      + `window.__KENG_GO=(t,rep)=>{const raw=String(t||""),qi=raw.indexOf("?"),qs=qi>=0?raw.slice(qi):"",cl=C(raw),nx=(cl?B+"/"+cl:B+"/")+qs;if(location.pathname+location.search!==nx||location.hash){history[rep?"replaceState":"pushState"](null,"",nx);window.dispatchEvent(new Event("hashchange"));}};`
+      + `addEventListener("popstate",()=>window.dispatchEvent(new Event("hashchange")));`
+      + `document.addEventListener("click",e=>{if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest("a[href]");if(!a||a.target||a.hasAttribute("download"))return;const h=a.getAttribute("href")||"";if(h.startsWith("#/")){e.preventDefault();window.__KENG_GO(h);return;}if((h===B||h.startsWith(B+"/"))&&!/^\\/(api|internal|assets|fonts|vendor|img|audio)(\\/|$)|^\\/(sso|sw\\.js)(\\?|$)|\\.(png|svg|html|webmanifest|js|css|xlsx|csv|pdf)(\\?|$)/i.test(h.slice(B.length)||"/")){e.preventDefault();window.__KENG_GO(h);}});`
+    : '';
+  return `<script>(()=>{${baseShim}${cleanUrlShim}})();</script>`;
 }
 
 function prefixPath(p, prefix) {
@@ -39,6 +51,10 @@ function shareCommonFonts(str, prefix) {
 
 function prefixHtml(raw, prefix) {
   let html = raw;
+  // Rewrite hash links #/... -> Clean URL <prefix>/... cho 6 SPA app
+  if (SPA_PREFIXES.has(prefix)) {
+    html = html.replace(/\bhref=(["'])#\/([^"']*)\1/gi, (_, q, rest) => `href=${q}${prefix}/${rest}${q}`);
+  }
   // Rewrite các thuộc tính URL gốc: href="/...", src="/...", data-href="/..."
   html = html.replace(/\b(href|src|data-href)=(["'])(\/(?!\/)[^"']*)\2/gi, (_, attr, q, val) => {
     return `${attr}=${q}${prefixPath(val, prefix)}${q}`;
@@ -70,6 +86,10 @@ function prefixJs(raw, prefix) {
   js = js.replace(/href_matches\s*:\s*(["'])(\/(?!\/)[^"']*)\1/g, (_, q, val) => {
     return `href_matches:${q}${prefixPath(val, prefix)}${q}`;
   });
+  // Rewrite href="#/..." trong template string JS sang Clean URL <prefix>/... cho 6 SPA app
+  if (SPA_PREFIXES.has(prefix)) {
+    js = js.replace(/\bhref=(["'])#\//g, `href=$1${prefix}/`);
+  }
   // Chặn double-prefix nếu có file đã prefix sẵn
   const dbl = new RegExp(`${escRe(prefix)}${escRe(prefix)}/`, 'g');
   js = js.replace(dbl, `${prefix}/`);
@@ -87,7 +107,7 @@ function prefixManifest(raw, prefix, fileName) {
   const m = JSON.parse(raw);
   if (prefix === '/tong' && fileName === 'manifest-dashboard.webmanifest') {
     m.id = '/tong/dashboard';
-    m.start_url = '/tong/dashboard#/dashboard';
+    m.start_url = '/tong/dashboard';
     m.scope = '/tong/dashboard';
   } else {
     m.id = `${prefix}/`;
@@ -146,6 +166,13 @@ function prefixSw(raw, prefix) {
     sw = sw.replace(
       /if\(r\.mode==='navigate'\)\{e\.respondWith\(caches\.open\(C\)\.then\(async ca=>\{[\s\S]*?\}\)\);\}/,
       `if(r.mode==='navigate'){e.respondWith(caches.open(C).then(async ca=>{const hit=(await ca.match(r.url))||(await ca.match('${prefix}/'));const net=fetch(r.url,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected)ca.put(r.url,res.clone());return res;}).catch(()=>hit);return hit||net;}));}`,
+    );
+  }
+  // Cho SPA app (tong, tc, kk, kh, nhansu, nv): fallback cache shell theo prefix để deep-link Clean URL luôn mở tức thì
+  if (SPA_PREFIXES.has(prefix) && prefix !== '/kh' && prefix !== '/nhansu' && prefix !== '/nv') {
+    sw = sw.replace(
+      /if\(r\.mode==='navigate'\)\{e\.respondWith\(caches\.open\(C\)\.then\(async ca=>\{const hit=await ca\.match\(r\),net=fetch\(r,\{cache:'no-cache'\}\)\.then\(res=>\{if\(res\.ok&&res\.type==='basic'&&!res\.redirected\)ca\.put\(r,res\.clone\(\)\);return res;\}\)\.catch\(\(\)=>hit\);return hit\|\|net;\}\)\);\}/,
+      `if(r.mode==='navigate'){const sk=(p==='${prefix}/dashboard'&&'${prefix}'==='/tong')?'/tong/dashboard.html':'${prefix}/';e.respondWith(caches.open(C).then(async ca=>{const hit=(await ca.match(r))||(await ca.match(sk));const net=fetch(r,{cache:'no-cache'}).then(res=>{if(res.ok&&res.type==='basic'&&!res.redirected)ca.put(sk,res.clone());return res;}).catch(()=>hit);return hit||net;}));}`,
     );
   }
   return sw;
@@ -213,11 +240,19 @@ export function buildAll() {
 
   // Root Cloudflare Pages files
   writeFileSync(join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
-  writeFileSync(join(DIST, '_redirects'), '/ /tong/ 302\n', 'utf8');
+  writeFileSync(join(DIST, '_redirects'), `/ /tong/ 302
+/tong/dashboard /tong/dashboard.html 200
+/tong/* /tong/index.html 200
+/tc/* /tc/index.html 200
+/kk/* /kk/index.html 200
+/kh/* /kh/index.html 200
+/nhansu/* /nhansu/index.html 200
+/nv/* /nv/index.html 200
+`, 'utf8');
   writeFileSync(join(DIST, '_routes.json'), JSON.stringify({
     version: 1,
     include: [
-      '/tong/api/*', '/tong/sso', '/tong/dashboard',
+      '/tong/api/*', '/tong/sso',
       '/tc/api/*', '/tc/internal/*', '/tc/sso',
       '/kk/api/*', '/kk/internal/*', '/kk/sso',
       '/kh/api/*', '/kh/internal/*', '/kh/sso',

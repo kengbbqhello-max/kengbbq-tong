@@ -89,8 +89,22 @@ test('_headers bật geolocation=(self) cho nhansu/nv, camera=(self) cho tong-kh
     assert.ok(sw.includes("PFX+'v3-") && sw.includes('hit||net'), `${swPath} phải dùng SWR + v3-`);
   }
   const routes = JSON.parse(readFileSync(join(DIST, '_routes.json'), 'utf8'));
-  for (const staticPath of ['/', '/tong', '/tc', '/kk', '/kh', '/nhansu', '/nv', '/tong-kho/*', '/order/*']) {
+  for (const staticPath of ['/', '/tong', '/tong/dashboard', '/tc', '/kk', '/kh', '/nhansu', '/nv', '/tong-kho/*', '/order/*']) {
     assert.ok(!routes.include.includes(staticPath), `_routes.json không nên đẩy trang tĩnh ${staticPath} qua Worker`);
+  }
+  const redirects = readFileSync(join(DIST, '_redirects'), 'utf8');
+  for (const rule of ['/tong/dashboard /tong/dashboard.html 200', '/tong/* /tong/index.html 200', '/tc/* /tc/index.html 200', '/kk/* /kk/index.html 200', '/kh/* /kh/index.html 200', '/nhansu/* /nhansu/index.html 200', '/nv/* /nv/index.html 200']) {
+    assert.ok(redirects.includes(rule), `Thiếu SPA fallback rule: ${rule}`);
+  }
+  const dashManifest = JSON.parse(readFileSync(join(DIST, 'tong/manifest-dashboard.webmanifest'), 'utf8'));
+  assert.equal(dashManifest.start_url, '/tong/dashboard', 'Dashboard manifest không được chứa #');
+  assert.ok(!dashManifest.start_url.includes('#'));
+  for (const spa of ['tong', 'tc', 'kk', 'kh', 'nhansu', 'nv']) {
+    const assetsDir = join(DIST, spa, 'assets');
+    for (const f of readdirSync(assetsDir).filter(x => x.endsWith('.js'))) {
+      const js = readFileSync(join(assetsDir, f), 'utf8');
+      assert.ok(!/\bhref=["']#\//.test(js), `Còn href="#/" trong ${spa}/assets/${f}`);
+    }
   }
   assert.ok(existsSync(join(DIST, '_redirects')));
   assert.ok(existsSync(join(DIST, 'robots.txt')));

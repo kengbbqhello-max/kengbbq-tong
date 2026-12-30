@@ -209,9 +209,12 @@ export function setupAuth(app, { cookie, roles, rememberDays, home, wrongAppMess
   });
 
   app.get('/api/auth/me', need(), (req, res) => res.json({ user: req.user, home: home(req.user.role) }));
-  app.get('/api/auth/session', (req, res) => req.user
-    ? res.json({ authenticated: true, user: req.user, home: home(req.user.role) })
-    : res.json({ authenticated: false, user: null }));
+  app.get('/api/auth/session', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return req.user
+      ? res.json({ authenticated: true, user: req.user, home: home(req.user.role) })
+      : res.json({ authenticated: false, user: null });
+  });
 
   app.post('/api/auth/password', need(), async (req, res) => {
     const { db } = req, b = req.body ?? {};

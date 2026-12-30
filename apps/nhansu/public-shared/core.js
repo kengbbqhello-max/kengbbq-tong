@@ -212,7 +212,7 @@ export const bankLine = p => p.bank_acc ? `${p.bank_name ? p.bank_name + ' · ' 
 
 // ---------- khung trang ----------
 export const ctx = { user: null, shop: null, roles: {}, signal: null };
-const currentId = () => (location.hash.replace(/^#\/?/, '').split('?')[0]) || '';
+const currentId = () => (window.__KENG_PATH ? window.__KENG_PATH() : location.hash.replace(/^#\/?/, '').split('?')[0]) || '';
 
 // Bộ nhớ đệm RAM 60s cho /api/positions và /api/pending (giảm gọi trùng khi chuyển tab).
 let posCache = { key: '', at: 0, list: null }, pendCache = { at: 0, n: null }, pendP = null;
@@ -288,7 +288,7 @@ export async function bootApp(cfg) {
     if (t.hasAttribute('data-close') && t.closest('.sheet')) return sheet.close();
     if (t.hasAttribute('data-logout')) {
       clearAllClientCache();
-      await post('/api/auth/logout'); location.hash = ''; location.reload(); return;
+      await post('/api/auth/logout'); if (window.__KENG_GO) window.__KENG_GO('', true); else location.hash = ''; location.reload(); return;
     }
     if (t.hasAttribute('data-pw')) { sheet?.open && sheet.close(); changePassword(); }
   });
@@ -309,7 +309,7 @@ export async function bootApp(cfg) {
   let routeSeq = 0, routeAc = null;
   async function route() {
     let id = currentId();
-    if (!pageIds.has(id)) { if (id) return (location.hash = '#/' + cfg.home); id = cfg.home; }
+    if (!pageIds.has(id)) { if (id) return window.__KENG_GO ? window.__KENG_GO(cfg.home, true) : (location.hash = '#/' + cfg.home); id = cfg.home; }
     const mySeq = ++routeSeq;
     routeAc?.abort();
     routeAc = new AbortController();

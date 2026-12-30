@@ -50,7 +50,7 @@ export async function trangChu(el) {
   try { old = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
   if (old && old[0]?.date === today()) paintHome(el, mo, old, true); // số của hôm khác thì không hiện
   const data = await Promise.all([api('/api/today'), api('/api/luong/me?month=' + mo), api('/api/payslips')]);
-  if (n !== seq || !['', '#', '#/', '#/trang-chu'].includes(location.hash.split('?')[0])) return;
+  if (n !== seq || !['', '#', '#/', '#/trang-chu'].includes((window.__KENG_HASH ? window.__KENG_HASH() : location.hash).split('?')[0])) return;
   try { sessionStorage.setItem(key, JSON.stringify(data)); } catch {}
   paintHome(el, mo, data, false);
 }
