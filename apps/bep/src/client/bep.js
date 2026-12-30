@@ -61,7 +61,9 @@ const state = {
   kdsWarnMin: Number(localStorage.getItem('keng_fkds_warn')) || 8,
   kdsLateMin: Number(localStorage.getItem('keng_fkds_late')) || 15,
   kdsAutoBump: localStorage.getItem('keng_fkds_autobump') === '1',
-  kdsSummaryOpen: localStorage.getItem('keng_fkds_summary') !== '0',
+  kdsSummaryOpen: localStorage.getItem('keng_fkds_summary') != null
+    ? localStorage.getItem('keng_fkds_summary') === '1'
+    : (typeof window !== 'undefined' && window.innerWidth >= 900),
   kdsFullscreen: false,
   kdsPanel: null, // null | 'holds' | 'recall' | 'settings'
   kdsTicketMenu: null, // null | round_id
@@ -425,9 +427,10 @@ function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) 
   }, activeRows[0].fired_at || activeRows[0].created_at);
   const tone = getTicketTone(startAt, false);
   const hasHl = state.kdsHighlight && rows.some(r => r.item_name === state.kdsHighlight);
-  const menuOpen = state.kdsTicketMenu === tk.round_id;
   const heldStations = [...new Set(tk.heldItems.map(h => STATION_SHORT[h.station] || h.station))].join(', ');
   const progressPct = totalCount ? Math.round((doneRows.length / totalCount) * 100) : 0;
+  const showStripe = state.station === 'all' || isExpo;
+  const bumpStAttr = rowStationFilter ? rowStationFilter.join(',') : '';
 
   const expoStrip = isExpo ? `<div class="fk-expo-strip">
     ${['bep_nuong', 'bep_nong', 'bep_lau', 'bar'].map(stId => {
@@ -440,56 +443,41 @@ function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) 
   </div>
   <div class="fk-expo-bar"><div class="fk-expo-fill" style="width:${progressPct}%"></div></div>` : '';
 
-  const menuHtml = menuOpen ? `<div class="fk-tmenu" data-stop="1">
-    ${tk.hasNew ? `<button data-start-round="${tk.round_id}">▶ Nhận làm cả phiếu</button>` : ''}
-    <button data-hold-round="${tk.round_id}" data-hold-val="1">${I.hold} Giữ cả phiếu (Hold)</button>
-    ${tk.hasLau ? `<button data-hold-round="${tk.round_id}" data-hold-val="1" data-hold-st="bep_lau">${I.hold} Giữ riêng món Lẩu</button>` : ''}
-    ${activeRows[0] ? `<button class="danger" data-open-cancel="${activeRows[0].id}">✕ Hủy món (hoàn BOM)</button>` : ''}
-  </div>` : '';
-
   return `<article class="fk-ticket fk-${tone} ${hasHl ? 'hl' : ''}" data-round-card="${tk.round_id}">
     <div class="fk-thead">
-      <button class="fk-thead-bump" data-bump-round="${tk.round_id}" data-bump-st="${rowStationFilter ? rowStationFilter.join(',') : ''}" title="Chạm để xong cả phiếu">
+      <button class="fk-thead-bump" data-bump-round="${tk.round_id}" data-bump-st="${bumpStAttr}" title="Chạm để xong cả phiếu">
         <div class="fk-thead-left">
           <div class="fk-tname">${esc(tk.table_name)} <span class="fk-round">#${tk.round_no}</span></div>
           <div class="fk-tmeta">${esc(tk.area)} · ${doneRows.length}/${totalCount} xong${tk.hasNew && !isExpo ? ' · Mới' : ''}</div>
         </div>
         <span class="fk-timer" data-timer-from="${esc(startAt)}">${fmtTimer(startAt)}</span>
       </button>
-      <button class="fk-dots" data-ticket-menu="${tk.round_id}" aria-label="Menu phiếu">${I.dots}</button>
-      ${menuHtml}
+      <button class="fk-bump-pill" data-bump-round="${tk.round_id}" data-bump-st="${bumpStAttr}" title="Xong phiếu">${I.check}<span>${isExpo ? 'Đủ' : 'Xong'}</span></button>
+      <button class="fk-dots" data-ticket-menu="${tk.round_id}" aria-label="Tùy chọn phiếu">${I.dots}</button>
     </div>
     ${expoStrip}
     ${tk.heldItems.length ? `<div class="fk-held-banner">
-      <span>${I.hold} ${tk.heldItems.length} món đang giữ (${esc(heldStations)})</span>
-      <button class="fk-fire-mini" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire} Bắn ngay</button>
+      <span>${I.hold} ${tk.heldItems.length} món giữ (${esc(heldStations)})</span>
+      <button class="fk-fire-mini" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire} Bắn</button>
     </div>` : ''}
-    ${tk.round_note ? `<div class="fk-round-note">⚠ ${esc(tk.round_note)}</div>` : ''}
+    ${tk.round_note ? `<div class="fk-round-note">! ${esc(tk.round_note)}</div>` : ''}
     <div class="fk-items">
       ${rows.map(r => {
         const done = r.kds_status === 'da_len';
         const isHl = state.kdsHighlight && r.item_name === state.kdsHighlight;
-        const showSt = state.station === 'all' || isExpo;
-        return `<button class="fk-item ${done ? 'done' : ''} ${isHl ? 'hl' : ''}" data-strike-item="${r.id}" data-cur-st="${r.kds_status}" data-round-id="${tk.round_id}">
+        const stripeCls = showStripe ? `st-${r.station}` : '';
+        const qtyMulti = Number(r.qty) > 1;
+        return `<button class="fk-item ${stripeCls} ${done ? 'done' : ''} ${isHl ? 'hl' : ''}" data-strike-item="${r.id}" data-cur-st="${r.kds_status}" data-round-id="${tk.round_id}">
           <span class="fk-chk">${done ? I.check : ''}</span>
-          <span class="fk-qty">${r.qty}×</span>
+          <span class="fk-qty ${qtyMulti ? 'multi' : ''}">${r.qty}</span>
           <span class="fk-item-body">
-            <span class="fk-item-line">
-              <span class="fk-item-name">${esc(r.item_name)}</span>
-              ${showSt ? `<span class="fk-st-chip ${r.station}">${STATION_SHORT[r.station] || r.station}</span>` : ''}
-            </span>
+            <span class="fk-item-name">${esc(r.item_name)}</span>
             ${r.variant_label && r.variant_label !== 'Tiêu chuẩn' && !r.is_combo_child ? `<span class="fk-sub-var">${esc(r.variant_label)}</span>` : ''}
             ${r.modifier_text ? `<span class="fk-mod">• ${esc(r.modifier_text)}</span>` : ''}
             ${r.note ? `<span class="fk-note">! ${esc(r.note)}</span>` : ''}
           </span>
         </button>`;
       }).join('')}
-    </div>
-    <div class="fk-tfoot">
-      ${tk.hasNew
-        ? `<button class="fk-fbtn soft" data-start-round="${tk.round_id}">▶ Bắt đầu</button>`
-        : `<button class="fk-fbtn soft" data-hold-round="${tk.round_id}" data-hold-val="1">${I.hold} Giữ</button>`}
-      <button class="fk-fbtn bump" data-bump-round="${tk.round_id}" data-bump-st="${rowStationFilter ? rowStationFilter.join(',') : ''}">${I.check} ${isExpo ? 'Ra đủ bàn' : 'Xong phiếu'}</button>
     </div>
   </article>`;
 }
@@ -503,7 +491,7 @@ function renderKdsTab() {
   const isExpo = state.station === 'expo';
 
   const stBtn = (id, label, cnt) => `<button class="fk-st-tab ${state.station === id ? 'active' : ''}" data-station="${id}">${label}${cnt != null ? ` <span class="fk-st-cnt">${cnt}</span>` : ''}</button>`;
-  const viewBtn = (id, ico, label) => `<button class="${state.kdsView === id ? 'active' : ''}" data-kds-view="${id}" title="${label}">${ico}<span class="fk-vlabel">${label}</span></button>`;
+  const viewBtn = (id, ico, label) => `<button class="${state.kdsView === id ? 'active' : ''}" data-kds-view="${id}" title="${label}" aria-label="${label}">${ico}</button>`;
 
   let boardHtml = '';
   if (!activeTickets.length) {
@@ -514,11 +502,11 @@ function renderKdsTab() {
       ${heldTickets.length ? `<button class="b-btn primary" style="margin-top:12px" data-kds-panel="holds">${I.fire} Mở danh sách Giữ (${heldTickets.length})</button>` : ''}
     </div>`;
   } else if (state.kdsView === 'grouped' && !isExpo) {
-    boardHtml = `<div class="fk-grid-tiled">${groups.map(g => {
+    boardHtml = `<div class="fk-grid-batch">${groups.map(g => {
       const tone = getTicketTone(g.oldest_at, false);
       const targetIds = g.not_started_ids.length ? g.not_started_ids : g.ids;
       const nextSt = g.not_started_ids.length ? 'dang_lam' : 'da_len';
-      const btnLbl = g.not_started_ids.length ? `▶ Làm tất cả (${g.not_started_ids.length} phiếu)` : `✓ Lên tất cả (${g.ids.length} phiếu)`;
+      const btnLbl = g.not_started_ids.length ? `▶ Làm tất cả (${g.not_started_ids.length})` : `✓ Lên tất cả (${g.ids.length})`;
       return `<article class="fk-ticket fk-${tone}">
         <div class="fk-thead">
           <div class="fk-thead-bump" style="cursor:default">
@@ -580,10 +568,34 @@ function renderKdsTab() {
   </div>` : '';
 
   return `<div class="fk-root">
-    <div class="fk-top">
-      <div class="fk-top-left">
-        ${state.kdsFullscreen ? `<button class="fk-act-btn exit" data-toggle-full="1">${I.back}<span>Thoát</span></button>` : ''}
-        ${state.kdsFullscreen && duyetBadge ? `<button class="fk-act-btn alert" data-tab="duyet">🛎️ Duyệt <span class="fk-cnt">${duyetBadge}</span></button>` : ''}
+    <header class="fk-top">
+      <div class="fk-top-row1">
+        <div class="fk-top-brand">
+          ${state.kdsFullscreen
+            ? `<button class="fk-nav-back" data-toggle-full="1">${I.back}<span>Thoát</span></button>`
+            : `<button class="fk-nav-back" data-tab="duyet">${I.back}<span class="fk-desk-lbl">Quản lý</span>${duyetBadge ? `<span class="fk-cnt red">${duyetBadge}</span>` : ''}</button>`}
+          <span class="fk-brand-txt">Fresh KDS</span>
+          ${duyetBadge && state.kdsFullscreen ? `<button class="fk-nav-back alert" data-tab="duyet">🛎️ <span class="fk-cnt red">${duyetBadge}</span></button>` : ''}
+        </div>
+        <div class="fk-top-actions">
+          <div class="fk-views fk-desk-views">
+            ${viewBtn('tiled', I.tiled, 'Lưới')}
+            ${viewBtn('classic', I.classic, 'Ngang')}
+            ${viewBtn('split', I.split, 'Chia đôi')}
+            ${viewBtn('grouped', I.batch, 'Gom')}
+          </div>
+          <button class="fk-act-btn ${heldCount ? 'held-hot' : ''}" data-kds-panel="holds" title="Phiếu đang giữ" aria-label="Phiếu đang giữ">
+            ${I.hold}<span class="fk-vlabel">Giữ</span>${heldCount ? `<span class="fk-cnt indigo">${heldCount}</span>` : ''}
+          </button>
+          <button class="fk-act-btn" data-kds-panel="recall" title="Gọi lại phiếu đã xong" aria-label="Gọi lại phiếu">
+            ${I.recall}<span class="fk-vlabel">Gọi lại</span>${metrics.recall_rounds_count ? `<span class="fk-cnt">${metrics.recall_rounds_count}</span>` : ''}
+          </button>
+          <button class="fk-icon-btn ${state.kdsSummaryOpen ? 'active' : ''}" data-toggle-summary="1" title="Ẩn/hiện Tổng món" aria-label="Tổng món">${I.sidebar}</button>
+          <button class="fk-icon-btn ${state.kdsPanel === 'settings' ? 'active' : ''}" data-kds-panel="settings" title="Cài đặt" aria-label="Cài đặt">${I.settings}</button>
+          <button class="fk-icon-btn fk-desk-only" data-toggle-full="1" title="Toàn màn hình Tablet" aria-label="Toàn màn hình">${state.kdsFullscreen ? I.exitFull : I.full}</button>
+        </div>
+      </div>
+      <div class="fk-top-stations">
         <div class="fk-stations">
           ${stBtn('all', 'Tất cả', counts.total || 0)}
           ${stBtn('bep_nuong', 'Nướng', counts.bep_nuong || 0)}
@@ -592,24 +604,16 @@ function renderKdsTab() {
           ${stBtn('bar', 'Bar', counts.bar || 0)}
           ${stBtn('expo', 'Expo', activeTickets.length)}
         </div>
-      </div>
-      <div class="fk-top-right">
-        <div class="fk-views">
-          ${viewBtn('tiled', I.tiled, 'Lưới')}
-          ${viewBtn('classic', I.classic, 'Ngang')}
-          ${viewBtn('split', I.split, 'Chia đôi')}
-          ${viewBtn('grouped', I.batch, 'Gom')}
-        </div>
-        <button class="fk-act-btn ${heldCount ? 'held-hot' : ''}" data-kds-panel="holds" title="Phiếu đang giữ">
-          ${I.hold}<span class="fk-vlabel">Giữ</span>${heldCount ? `<span class="fk-cnt indigo">${heldCount}</span>` : ''}
+        <button class="fk-mob-view" data-kds-view="${state.kdsView === 'grouped' ? 'tiled' : 'grouped'}" title="Đổi chế độ Lưới / Gom">
+          ${state.kdsView === 'grouped' ? `${I.tiled}<span>Phiếu</span>` : `${I.batch}<span>Gom</span>`}
         </button>
-        <button class="fk-act-btn" data-kds-panel="recall" title="Gọi lại phiếu đã xong">
-          ${I.recall}<span class="fk-vlabel">Gọi lại</span>${metrics.recall_rounds_count ? `<span class="fk-cnt">${metrics.recall_rounds_count}</span>` : ''}
-        </button>
-        <button class="fk-icon-btn ${state.kdsSummaryOpen ? 'active' : ''}" data-toggle-summary="1" title="Ẩn/hiện Tổng món">${I.sidebar}</button>
-        <button class="fk-icon-btn ${state.kdsPanel === 'settings' ? 'active' : ''}" data-kds-panel="settings" title="Cài đặt Fresh KDS">${I.settings}</button>
-        <button class="fk-icon-btn" data-toggle-full="1" title="Toàn màn hình Tablet">${state.kdsFullscreen ? I.exitFull : I.full}</button>
       </div>
+    </header>
+    <div class="fk-mob-kpi">
+      <span><strong>${activeTickets.length}</strong> phiếu · <strong>${activeItemQty}</strong> món</span>
+      <span>TB <strong>${fmtDuration(metrics.avg_ticket_sec)}</strong></span>
+      <span>Xong <strong>${metrics.completed_today || 0}</strong></span>
+      <span class="${metrics.overdue_count ? 'late' : ''}">Trễ <strong>${metrics.overdue_count || 0}</strong></span>
     </div>
     ${hlBanner}
     <div class="fk-workspace ${sidebarHtml ? 'with-side' : ''}">
@@ -625,17 +629,43 @@ function renderKdsTab() {
       </div>
       <button class="fk-status-recall" data-kds-panel="recall">${I.recall} Gọi lại phiếu</button>
     </footer>
-    ${renderKdsOverlays(heldTickets)}
+    ${renderKdsOverlays(heldTickets, activeTickets)}
   </div>`;
 }
 
-function renderKdsOverlays(heldTickets = []) {
+function renderKdsOverlays(heldTickets = [], activeTickets = []) {
   let html = '';
   if (state.kdsUndo) {
     html += `<div class="fk-undo">
-      <span>${I.check} Đã hoàn thành <strong>${esc(state.kdsUndo.tableName)} #${state.kdsUndo.roundNo}</strong></span>
+      <span>${I.check} Đã xong <strong>${esc(state.kdsUndo.tableName)} #${state.kdsUndo.roundNo}</strong></span>
       <button data-undo-bump="1">${I.recall} Hoàn tác</button>
     </div>`;
+  }
+  if (state.kdsTicketMenu !== null) {
+    const tk = activeTickets.find(x => x.round_id === state.kdsTicketMenu) || heldTickets.find(x => x.round_id === state.kdsTicketMenu);
+    if (tk) {
+      html += `<div class="fk-drawer-bg sheet-mob" data-close-ticket-menu="1">
+        <div class="fk-act-sheet" data-stop="1">
+          <div class="fk-drawer-head">
+            <span>${esc(tk.table_name)} #${tk.round_no} · ${esc(tk.area)}</span>
+            <button class="fk-icon-btn light" data-close-ticket-menu="1">${I.x}</button>
+          </div>
+          <div class="fk-drawer-body">
+            <div class="fk-act-list">
+              ${tk.activeItems.length ? `<button class="fk-act-row ok" data-bump-round="${tk.round_id}">${I.check}<span>Hoàn thành cả phiếu (${tk.activeItems.length} món)</span></button>` : ''}
+              ${tk.hasNew ? `<button class="fk-act-row" data-start-round="${tk.round_id}"><span>▶</span><span>Nhận làm cả phiếu</span></button>` : ''}
+              ${tk.activeItems.length ? `<button class="fk-act-row indigo" data-hold-round="${tk.round_id}" data-hold-val="1">${I.hold}<span>Giữ cả phiếu (Hold)</span></button>` : ''}
+              ${tk.hasLau ? `<button class="fk-act-row indigo" data-hold-round="${tk.round_id}" data-hold-val="1" data-hold-st="bep_lau">${I.hold}<span>Giữ riêng món Lẩu</span></button>` : ''}
+              ${tk.heldItems.length ? `<button class="fk-act-row fire" data-hold-round="${tk.round_id}" data-hold-val="0">${I.fire}<span>Bắn ${tk.heldItems.length} món đang giữ vào bếp</span></button>` : ''}
+            </div>
+            ${tk.activeItems.length ? `<div class="fk-act-div">Hủy từng món (tự hoàn tồn BOM)</div>
+              <div class="fk-act-list">
+                ${tk.activeItems.map(it => `<button class="fk-act-row danger" data-open-cancel="${it.id}"><span>✕</span><span>${it.qty}× ${esc(it.item_name)}</span></button>`).join('')}
+              </div>` : ''}
+          </div>
+        </div>
+      </div>`;
+    }
   }
   if (state.kdsPanel === 'holds') {
     html += `<div class="fk-drawer-bg" data-close-kds-panel="1">
@@ -996,10 +1026,8 @@ root.addEventListener('click', async e => {
   const ckp = e.target.closest('[data-close-kds-panel]');
   if (ckp && (!stop || ckp.tagName === 'BUTTON')) { state.kdsPanel = null; render(); return; }
 
-  if (!e.target.closest('[data-ticket-menu]') && !e.target.closest('.fk-tmenu') && state.kdsTicketMenu !== null) {
-    state.kdsTicketMenu = null;
-    if (!e.target.closest('button')) { render(); return; }
-  }
+  const ctm = e.target.closest('[data-close-ticket-menu]');
+  if (ctm && (!stop || ctm.tagName === 'BUTTON')) { state.kdsTicketMenu = null; render(); return; }
 
   const tab = e.target.closest('[data-tab]');
   if (tab) { state.tab = tab.dataset.tab; state.kdsTicketMenu = null; state.kdsPanel = null; await loadCurrentTab(); return; }
@@ -1105,6 +1133,7 @@ root.addEventListener('click', async e => {
     const roundId = Number(br.dataset.bumpRound);
     const stList = br.dataset.bumpSt ? br.dataset.bumpSt.split(',').filter(Boolean) : null;
     const targets = state.kds.items.filter(x => x.round_id === roundId && !x.is_held && (!stList || stList.includes(x.station)));
+    state.kdsTicketMenu = null;
     if (!targets.length) return;
     try {
       const ids = targets.map(x => x.id);
