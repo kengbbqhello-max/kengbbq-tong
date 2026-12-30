@@ -25,16 +25,18 @@ const fmtTime = iso => {
 };
 
 const CAT_PHOTOS = {
-  'combo-set': '/menu/img/menu/cat-combo.webp',
+  'combo-set': '/menu/img/menu/combo-169k.webp',
   'bo-bbq': '/menu/img/menu/cat-bo-bbq.webp',
   'heo-bbq': '/menu/img/menu/cat-heo-bbq.webp',
   'ga-bbq': '/menu/img/menu/cat-ga-bbq.webp',
-  'hai-san-bbq': '/menu/img/menu/cat-hai-san.webp',
-  'lau': '/menu/img/menu/cat-lau.webp',
+  'hai-san-bbq': '/menu/img/menu/so-diep-mo-hanh.webp',
+  'lau': '/menu/img/menu/lau-spread.webp',
   'khai-vi': '/menu/img/menu/cat-khai-vi.webp',
   'dan-bung': '/menu/img/menu/cat-dan-bung.webp',
   'do-uong': '/menu/img/menu/cat-do-uong.webp',
 };
+
+const SHOWCASE_SLUGS = ['combo-359k', 'bo-cuon-nam-kim-cham-sot-keng', 'combo-3-4-nguoi'];
 
 const I = {
   search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
@@ -64,6 +66,9 @@ const I18N = {
     tagline: 'Thực đơn điện tử tinh tuyển — chạm để khám phá hương vị & gọi món ngay tại bàn.',
     viewMenu: 'Xem thực đơn', callStaff: 'Gọi nhân viên', ordered: 'Đã gọi', rate: 'Đánh giá',
     chefPick: "Chef's Selection", explore: 'Khám phá ›', categories: 'Danh mục',
+    groupEyebrow: 'Tiết kiệm nhóm', comboSub: 'Nhóm 2–6 khách · Trọn bàn',
+    showcaseTags: ["Chef's Selection", 'Bán chạy nhất', 'Được yêu thích'],
+    allDishesCount: 'món',
     backCats: 'Danh mục', menuDock: 'Thực đơn', callDock: 'Gọi NV', cartDock: 'Giỏ hàng',
     searchPh: 'Tìm món nướng, lẩu, combo...', dishes: 'món', chooseSize: 'Chọn size',
     soldOut: 'Tạm hết', addToOrder: 'Thêm vào đơn', noteLabel: 'Ghi chú cho bếp',
@@ -82,6 +87,9 @@ const I18N = {
     tagline: 'Curated digital dining — explore dishes visually and order right from your table.',
     viewMenu: 'View Menu', callStaff: 'Call Staff', ordered: 'Orders', rate: 'Rate Us',
     chefPick: "Chef's Selection", explore: 'Explore ›', categories: 'Categories',
+    groupEyebrow: 'Group Sets', comboSub: '2–6 guests · Complete feast',
+    showcaseTags: ["Chef's Selection", 'Best Seller', 'Crowd Favorite'],
+    allDishesCount: 'dishes',
     backCats: 'Categories', menuDock: 'Menu', callDock: 'Staff', cartDock: 'Cart',
     searchPh: 'Search grill, hotpot, combos...', dishes: 'dishes', chooseSize: 'Size',
     soldOut: 'Sold out', addToOrder: 'Add to Order', noteLabel: 'Special instructions',
@@ -123,6 +131,43 @@ const EMBLEM_SVG = `<svg class="fd-crest" viewBox="0 0 320 300" fill="none" xmln
   <path d="M160 88 C176 122 208 148 208 188 C208 218 186 240 160 240 C133 240 112 218 112 188 C112 164 126 144 136 128 C137 142 143 149 148 153 C143 128 151 104 160 88 Z" fill="url(#fdF)"/>
   <path d="M160 132 C170 152 186 168 186 192 C186 212 174 226 160 226 C145 226 134 212 134 192 C134 176 143 164 149 155 C150 164 154 170 157 173 C154 157 156 142 160 132 Z" fill="#FFF2D6" opacity=".9"/>
 </svg>`;
+
+const MINI_CREST_SVG = `<svg class="fd-mini-crest" viewBox="0 0 320 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="fdMG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6DFB8"/><stop offset="55%" stop-color="#DEB47C"/><stop offset="100%" stop-color="#C0884E"/>
+    </linearGradient>
+    <linearGradient id="fdMF" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFE6B2"/><stop offset="55%" stop-color="#F09A49"/><stop offset="100%" stop-color="#CA662A"/>
+    </linearGradient>
+  </defs>
+  <path d="M52 246 L151 34 C155 25 165 25 169 34 L183 64" stroke="url(#fdMG)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M198 96 L268 246" stroke="url(#fdMG)" stroke-width="24" stroke-linecap="round"/>
+  <rect x="82" y="256" width="156" height="20" rx="10" fill="url(#fdMG)"/>
+  <path d="M160 88 C176 122 208 148 208 188 C208 218 186 240 160 240 C133 240 112 218 112 188 C112 164 126 144 136 128 C137 142 143 149 148 153 C143 128 151 104 160 88 Z" fill="url(#fdMF)"/>
+</svg>`;
+
+function getShowcaseItems() {
+  const usedPhotos = new Set(Object.values(CAT_PHOTOS));
+  const picked = [];
+  for (const slug of SHOWCASE_SLUGS) {
+    const it = state.menu.items.find(x => x.slug === slug);
+    if (it && !usedPhotos.has(it.photo || '')) {
+      picked.push(it);
+      if (it.photo) usedPhotos.add(it.photo);
+    }
+  }
+  if (picked.length < 3) {
+    for (const it of state.menu.items) {
+      if (picked.length >= 3) break;
+      if (it.photo && !usedPhotos.has(it.photo) && !picked.some(p => p.id === it.id)) {
+        picked.push(it);
+        usedPhotos.add(it.photo);
+      }
+    }
+  }
+  return picked;
+}
 
 function detectQrToken() {
   const m = location.pathname.match(/\/t\/([^/?#]+)/);
@@ -401,52 +446,79 @@ function renderHeader(titleMode) {
   const leftHtml = titleMode === 'dishes'
     ? `<button class="fd-back-btn" data-go-screen="categories">‹ ${t('backCats')}</button>`
     : `<button class="fd-brand-btn" data-go-screen="welcome">
-         <div><div class="fd-brand-name">Kẻng BBQ</div><div class="fd-head-table">${esc(state.table.name)} · ${esc(state.table.area)}</div></div>
+         ${MINI_CREST_SVG}
+         <div class="fd-brand-meta"><div class="fd-brand-name">Kẻng BBQ</div><div class="fd-head-table">${esc(state.table.name)} · ${esc(state.table.area)}</div></div>
        </button>`;
   return `<header class="fd-head">
     <div class="fd-head-left">${leftHtml}</div>
     <div class="fd-head-right">
-      <button class="fd-icon-btn" data-toggle-lang="1">${state.lang === 'vi' ? 'EN' : 'VN'}</button>
-      <button class="fd-icon-btn" data-toggle-light="1" aria-label="Theme">${state.light ? I.moon : I.sun}</button>
-      <button class="fd-icon-btn" data-toggle-search="1" aria-label="Search">${I.search}</button>
+      <button class="fd-lang-pill" data-toggle-lang="1">${state.lang === 'vi' ? 'EN' : 'VN'}</button>
+      <button class="fd-ghost-btn" data-toggle-light="1" aria-label="Theme">${state.light ? I.moon : I.sun}</button>
+      <button class="fd-ghost-btn" data-toggle-search="1" aria-label="Search">${I.search}</button>
     </div>
   </header>
   ${state.searchOpen ? `<div class="fd-search-bar">
     <input class="fd-search-in" id="fd-search-in" placeholder="${esc(t('searchPh'))}" value="${esc(state.search)}">
-    <button class="fd-icon-btn" data-clear-search="1">×</button>
+    <button class="fd-ghost-btn" data-clear-search="1" aria-label="Clear">×</button>
   </div>` : ''}`;
 }
 
 function renderCategoriesHub() {
-  const chef = state.menu.items.find(it => it.slug === 'combo-359k') || state.menu.items.find(it => it.slug === 'combo-169k') || state.menu.items[0];
-  const chefPrice = chef ? Math.min(...chef.variants.map(v => v.price_vnd)) : 0;
+  const showcase = getShowcaseItems();
+  const showcaseTags = t('showcaseTags');
+  const firstCat = state.menu.categories[0];
+  const restCats = state.menu.categories.slice(1);
+  const firstCnt = firstCat ? state.menu.items.filter(it => it.category_id === firstCat.id).length : 0;
+  const firstPhoto = firstCat ? (CAT_PHOTOS[firstCat.slug] || '') : '';
   return `<div class="fd-hub fd-enter">
-    ${chef ? `<button class="fd-chef-card fd-shimmer" data-open-chef="${chef.id}">
-      ${chef.photo ? `<img src="${esc(chef.photo)}" alt="${esc(chef.name)}">` : ''}
-      <div class="fd-chef-scrim"></div>
-      <div class="fd-chef-body">
-        <div class="fd-eyebrow">${t('chefPick')}</div>
-        <div class="fd-chef-title">${esc(chef.name)}</div>
-        <div class="fd-chef-foot">
-          <span class="fd-chef-price">${fmtVnd(chefPrice)}${chef.badge ? ` · ${esc(chef.badge)}` : ''}</span>
-          <span class="fd-chef-link">${t('explore')}</span>
+    ${showcase.length ? `<div class="fd-rail" aria-label="${esc(t('chefPick'))}">
+      ${showcase.map((it, i) => {
+        const minPrice = Math.min(...it.variants.map(v => v.price_vnd));
+        return `<button class="fd-hero-card fd-shimmer" data-open-showcase="${it.id}">
+          ${it.photo ? `<img src="${esc(it.photo)}" alt="${esc(it.name)}" loading="${i === 0 ? 'eager' : 'lazy'}">` : ''}
+          <div class="fd-hero-scrim"></div>
+          <span class="fd-hero-tag">${esc(showcaseTags[i] || t('chefPick'))}</span>
+          <div class="fd-hero-body">
+            <div class="fd-hero-title">${esc(it.name)}</div>
+            <div class="fd-hero-foot">
+              <span class="fd-hero-sub">${esc(it.badge || (it.is_combo ? t('comboSub') : prepTimeOf(it)))}</span>
+              <span class="fd-hero-price">${fmtVnd(minPrice)}</span>
+            </div>
+          </div>
+        </button>`;
+      }).join('')}
+    </div>` : ''}
+    <div class="fd-hub-heading">
+      <h2>${t('categories')}</h2>
+      <span class="fd-count-pill">${state.menu.items.length} ${t('allDishesCount')}</span>
+    </div>
+    ${firstCat ? `<button class="fd-combo-split" data-open-cat="${esc(firstCat.slug)}">
+      <div class="fd-combo-photo fd-shimmer">
+        ${firstPhoto ? `<img src="${firstPhoto}" alt="${esc(catLabel(firstCat))}" loading="eager">` : ''}
+      </div>
+      <div class="fd-combo-body">
+        <div>
+          <div class="fd-eyebrow">${t('groupEyebrow')}</div>
+          <div class="fd-combo-title">${esc(catLabel(firstCat))}</div>
+          <p class="fd-combo-desc">${t('comboSub')}</p>
+        </div>
+        <div class="fd-combo-foot">
+          <span>${firstCnt} ${t('dishes')}</span>
+          <span aria-hidden="true">→</span>
         </div>
       </div>
     </button>` : ''}
-    <div class="fd-hub-heading">
-      <h2>${t('categories')}</h2>
-      <span class="fd-dishes-count">${state.menu.items.length} ${t('dishes')}</span>
-    </div>
-    <div class="fd-bento">
-      ${state.menu.categories.map((c, idx) => {
+    <div class="fd-cat-grid">
+      ${restCats.map(c => {
         const cnt = state.menu.items.filter(it => it.category_id === c.id).length;
         const photo = CAT_PHOTOS[c.slug] || '';
-        return `<button class="fd-cat-card fd-shimmer ${idx === 0 ? 'span2' : ''}" data-open-cat="${esc(c.slug)}">
-          ${photo ? `<img src="${photo}" alt="${esc(catLabel(c))}" loading="eager">` : ''}
-          <div class="fd-cat-scrim"></div>
-          <div class="fd-cat-body">
-            <div><div class="fd-cat-name">${esc(catLabel(c))}</div><div class="fd-cat-count">${cnt} ${t('dishes')}</div></div>
-            <span class="fd-cat-chev">›</span>
+        return `<button class="fd-cat-tile" data-open-cat="${esc(c.slug)}">
+          <div class="fd-cat-photo fd-shimmer">
+            ${photo ? `<img src="${photo}" alt="${esc(catLabel(c))}" loading="eager">` : ''}
+          </div>
+          <div class="fd-cat-cap">
+            <div class="fd-cat-title">${esc(catLabel(c))}</div>
+            <div class="fd-cat-sub"><span>${cnt} ${t('dishes')}</span><span class="fd-cat-arr">›</span></div>
           </div>
         </button>`;
       }).join('')}
@@ -722,9 +794,11 @@ function renderDock() {
   const { count, total } = cartSummary();
   const oc = orderedCount();
   const cartLabel = count ? fmtCompactVnd(total) : t('cartDock');
+  const menuActive = state.screen === 'categories' || state.screen === 'dishes';
+  const ordersActive = state.screen === 'orders';
   return `<nav class="fd-dock"><div class="fd-dock-inner">
-    <button class="fd-dock-btn ${state.screen === 'categories' || state.screen === 'dishes' ? 'active' : ''}" data-go-screen="categories"><span class="ico">${I.menu}</span>${t('menuDock')}</button>
-    <button class="fd-dock-btn ${state.screen === 'orders' ? 'active' : ''}" data-go-screen="orders"><span class="ico">${I.orders}</span>${t('ordered')}${oc ? `<span class="fd-dock-badge">${oc}</span>` : ''}</button>
+    <button class="fd-dock-btn ${menuActive ? 'active' : ''}" data-go-screen="categories"><span class="ico">${I.menu}</span>${t('menuDock')}${menuActive ? '<span class="fd-dock-dot"></span>' : ''}</button>
+    <button class="fd-dock-btn ${ordersActive ? 'active' : ''}" data-go-screen="orders"><span class="ico">${I.orders}</span>${t('ordered')}${ordersActive ? '<span class="fd-dock-dot"></span>' : ''}${oc ? `<span class="fd-dock-badge">${oc}</span>` : ''}</button>
     <button class="fd-dock-btn" data-open-sheet="call"><span class="ico">${I.bell}</span>${t('callDock')}</button>
     <button class="fd-dock-btn ${count ? 'cart-hot pulse' : ''}" data-pop="${state.cartPopKey}" data-open-sheet="cart"><span class="ico">${I.bag}</span>${cartLabel}${count ? `<span class="fd-dock-badge">${count}</span>` : ''}</button>
   </div></nav>`;
@@ -811,10 +885,10 @@ root.addEventListener('click', e => {
   const pa = e.target.closest('[data-pair-add]');
   if (pa) { e.stopPropagation(); const it = state.menu.items.find(x => x.id === Number(pa.dataset.pairAdd)); if (it && it.variants[0]) { pushCartLine(it, it.variants[0], [], 1, ''); showToast(`+1 ${it.name}`); render(); } return; }
 
-  const chef = e.target.closest('[data-open-chef]');
-  if (chef) {
-    const comboIds = state.menu.items.filter(it => it.is_combo).map(it => it.id);
-    openDishModal(Number(chef.dataset.openChef), comboIds); return;
+  const sc = e.target.closest('[data-open-showcase]');
+  if (sc) {
+    const showcaseIds = getShowcaseItems().map(it => it.id);
+    openDishModal(Number(sc.dataset.openShowcase), showcaseIds); return;
   }
   const od = e.target.closest('[data-open-dish]');
   if (od) { openDishModal(Number(od.dataset.openDish)); return; }
