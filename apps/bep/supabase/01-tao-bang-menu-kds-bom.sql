@@ -134,12 +134,23 @@ create table if not exists bep_order_items (
   cancel_reason text not null default '',
   parent_order_item_id integer references bep_order_items(id) on delete cascade,
   is_combo_child boolean not null default false,
+  is_held boolean not null default false,
+  held_at timestamptz,
+  fired_at timestamptz,
+  completed_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table bep_order_items add column if not exists is_held boolean not null default false;
+alter table bep_order_items add column if not exists held_at timestamptz;
+alter table bep_order_items add column if not exists fired_at timestamptz;
+alter table bep_order_items add column if not exists completed_at timestamptz;
 create index if not exists ix_bep_order_items_session on bep_order_items (session_id);
 create index if not exists ix_bep_order_items_round on bep_order_items (round_id);
 create index if not exists ix_bep_order_items_kds on bep_order_items (branch_id, station, kds_status);
+create index if not exists ix_bep_order_items_recall
+  on bep_order_items (branch_id, completed_at desc)
+  where kds_status = 'da_len' and completed_at is not null;
 
 -- 5. Gọi nhân viên tại bàn (Đổi vỉ, Thêm than, Chén đũa, Nước chấm, Gọi phục vụ, Thanh toán)
 create table if not exists bep_service_calls (

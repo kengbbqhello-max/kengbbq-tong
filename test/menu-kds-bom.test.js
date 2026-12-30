@@ -175,3 +175,97 @@ test('đánh giá 5 sao tại bàn (bep_feedback) chấp nhận 1–5 và chặn
   assert.equal(d.feedback.rating, 5);
   assert.equal(d.feedback.comment, 'Nướng ngon, đổi vỉ nhanh!');
 });
+
+test('Fresh KDS Hold/Fire theo trạm (Lẩu), Bump cả phiếu và Recall hoàn tác', async () => {
+  const mData = await (await req('GET', '/menu/api/table/cn1-b04')).json();
+  const combo359 = mData.menu.items.find(it => it.slug === 'combo-359k');
+  assert.ok(combo359);
+  const ord = await (await req('POST', '/menu/api/table/cn1-b04/order', {
+    body: { items: [{ variant_id: combo359.variants[0].id, qty: 1 }] },
+  })).json();
+  assert.equal(ord.approval_status, 'da_duyet');
+
+  // Hold riêng trạm Lẩu
+  const holdRes = await req('POST', `/bep/api/kds/rounds/${ord.round_id}/hold`, {
+    cookie: staffCookie,
+    body: { hold: true, station: 'bep_lau' },
+  });
+  assert.equal(holdRes.status, 200);
+  const hd = await holdRes.json();
+  assert.ok(hd.updated_count >= 1);
+
+  const qHeld = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  assert.ok(qHeld.held_count >= 1);
+  const heldLau = qHeld.items.filter(x => x.round_id === ord.round_id && x.station === 'bep_lau');
+  assert.ok(heldLau.length >= 1 && heldLau.every(x => x.is_held === true));
+
+  // Fire lại trạm Lẩu
+  const fireRes = await req('POST', `/bep/api/kds/rounds/${ord.round_id}/hold`, {
+    cookie: staffCookie,
+    body: { hold: false, station: 'bep_lau' },
+  });
+  assert.equal(fireRes.status, 200);
+  const qFired = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  const firedLau = qFired.items.filter(x => x.round_id === ord.round_id && x.station === 'bep_lau');
+  assert.ok(firedLau.length >= 1 && firedLau.every(x => x.is_held === false && x.fired_at));
+
+  // Bump cả phiếu qua batch-status
+  const roundItemIds = qFired.items.filter(x => x.round_id === ord.round_id).map(x => x.id);
+  const bump = await req('POST', '/bep/api/kds/items/batch-status', {
+    cookie: staffCookie,
+    body: { ids: roundItemIds, status: 'da_len' },
+  });
+  assert.equal(bump.status, 200);
+
+  // Kiểm tra Recall list & Metrics
+  const qAfterBump = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  assert.ok(qAfterBump.metrics.completed_today >= roundItemIds.length);
+  const rec = await (await req('GET', '/bep/api/kds/recall?branch_id=1', { cookie: staffCookie })).json();
+  assert.ok(rec.rounds.some(r => r.round_id === ord.round_id));
+
+  // Recall lại phiếu về bếp
+  const recPost = await req('POST', `/bep/api/kds/rounds/${ord.round_id}/recall`, { cookie: staffCookie });
+  assert.equal(recPost.status, 200);
+  const rp = await recPost.json();
+  assert.equal(rp.recalled_count, roundItemIds.length);
+
+  const qRecalled = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  const backItems = qRecalled.items.filter(x => x.round_id === ord.round_id);
+  assert.equal(backItems.length, roundItemIds.length);
+  assert.ok(backItems.every(x => x.kds_status === 'dang_lam'));
+});
+
+test('Fresh KDS Strike-Through từng món giữ item trong round_done_items và hỗ trợ bỏ gạch', async () => {
+  const mData = await (await req('GET', '/menu/api/table/cn1-b05')).json();
+  const combo = mData.menu.items.find(it => it.slug === 'combo-169k');
+  const ord = await (await req('POST', '/menu/api/table/cn1-b05/order', {
+    body: { items: [{ variant_id: combo.variants[0].id, qty: 1 }] },
+  })).json();
+
+  const q0 = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  const rItems = q0.items.filter(x => x.round_id === ord.round_id);
+  assert.equal(rItems.length, 7);
+  const target = rItems[0];
+
+  // Gạch ngang 1 món
+  const s1 = await req('PATCH', `/bep/api/kds/items/${target.id}/status`, {
+    cookie: staffCookie,
+    body: { status: 'da_len' },
+  });
+  assert.equal(s1.status, 200);
+
+  const q1 = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(q1.items.filter(x => x.round_id === ord.round_id).length, 6);
+  assert.ok(q1.round_done_items.some(x => x.id === target.id));
+
+  // Bỏ gạch (trả lại dang_lam)
+  const s2 = await req('PATCH', `/bep/api/kds/items/${target.id}/status`, {
+    cookie: staffCookie,
+    body: { status: 'dang_lam' },
+  });
+  assert.equal(s2.status, 200);
+
+  const q2 = await (await req('GET', '/bep/api/kds/queue?branch_id=1', { cookie: staffCookie })).json();
+  assert.equal(q2.items.filter(x => x.round_id === ord.round_id).length, 7);
+  assert.ok(!q2.round_done_items.some(x => x.id === target.id));
+});

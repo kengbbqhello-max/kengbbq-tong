@@ -634,32 +634,245 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
       const args = [branchId];
       if (!includeDone) conds.push("oi.kds_status IN ('moi','dang_lam')");
 
-      const allRows = await db.all(
-        `SELECT oi.id, oi.round_id, oi.session_id, oi.item_name, oi.variant_label, oi.modifier_text, oi.qty, oi.note,
-                oi.station, oi.kds_status, oi.is_combo_child, oi.parent_order_item_id, oi.created_at, oi.updated_at,
+      const [allRows, metricRow] = await Promise.all([
+        db.all(
+          `SELECT oi.id, oi.round_id, oi.session_id, oi.item_name, oi.variant_label, oi.modifier_text, oi.qty, oi.note,
+                  oi.station, oi.kds_status, oi.is_combo_child, oi.parent_order_item_id,
+                  oi.is_held, oi.held_at, oi.fired_at, oi.completed_at, oi.created_at, oi.updated_at,
+                  r.round_no, r.note AS round_note, t.table_code, t.name AS table_name, t.area
+           FROM bep_order_items oi
+           JOIN bep_order_rounds r ON r.id = oi.round_id
+           JOIN bep_table_sessions s ON s.id = oi.session_id
+           JOIN bep_tables t ON t.id = s.table_id
+           WHERE ${conds.join(' AND ')}
+           ORDER BY oi.is_held ASC, CASE oi.kds_status WHEN 'moi' THEN 0 WHEN 'dang_lam' THEN 1 ELSE 2 END, COALESCE(oi.fired_at, oi.created_at) ASC, oi.id ASC`,
+          ...args,
+        ),
+        db.get(
+          `SELECT
+             COUNT(*)::int AS completed_today,
+             COALESCE(ROUND(AVG(GREATEST(0, EXTRACT(EPOCH FROM (oi.completed_at - COALESCE(oi.fired_at, oi.created_at)))))), 0)::int AS avg_ticket_sec,
+             COUNT(DISTINCT oi.round_id)::int AS recall_rounds_count
+           FROM bep_order_items oi
+           JOIN bep_table_sessions s ON s.id = oi.session_id
+           WHERE oi.branch_id = ?
+             AND s.business_date = ?
+             AND oi.kds_status = 'da_len'
+             AND oi.completed_at IS NOT NULL
+             AND (oi.is_combo_child = true OR NOT EXISTS (SELECT 1 FROM bep_order_items ch WHERE ch.parent_order_item_id = oi.id))`,
+          branchId, today,
+        ),
+      ]);
+
+      const counts = { bep_nuong: 0, bep_nong: 0, bep_lau: 0, bar: 0, total: 0 };
+      let heldCount = 0;
+      let overdueCount = 0;
+      const nowMs = Date.now();
+      for (const r of allRows) {
+        if (r.kds_status !== 'da_len') {
+          if (r.station in counts) counts[r.station]++;
+          counts.total++;
+          if (r.is_held) heldCount++;
+          else if (nowMs - Date.parse(r.fired_at || r.created_at) >= 900_000) overdueCount++;
+        }
+      }
+      const isFilteredStation = station && station !== 'all' && station !== 'expo' && VALID_STATIONS.has(station);
+      const items = isFilteredStation
+        ? allRows.filter(r => r.station === station)
+        : allRows;
+
+      let roundDoneItems = [];
+      const activeRoundIds = [...new Set(items.map(r => r.round_id))];
+      if (activeRoundIds.length) {
+        const doneConds = [
+          'oi.round_id = ANY(?)',
+          "oi.kds_status = 'da_len'",
+          '(oi.is_combo_child = true OR NOT EXISTS (SELECT 1 FROM bep_order_items ch WHERE ch.parent_order_item_id = oi.id))',
+        ];
+        const doneArgs = [activeRoundIds];
+        if (isFilteredStation) {
+          doneConds.push('oi.station = ?');
+          doneArgs.push(station);
+        }
+        roundDoneItems = await db.all(
+          `SELECT oi.id, oi.round_id, oi.session_id, oi.item_name, oi.variant_label, oi.modifier_text, oi.qty, oi.note,
+                  oi.station, oi.kds_status, oi.is_combo_child, oi.parent_order_item_id,
+                  oi.is_held, oi.held_at, oi.fired_at, oi.completed_at, oi.created_at, oi.updated_at,
+                  r.round_no, r.note AS round_note, t.table_code, t.name AS table_name, t.area
+           FROM bep_order_items oi
+           JOIN bep_order_rounds r ON r.id = oi.round_id
+           JOIN bep_table_sessions s ON s.id = oi.session_id
+           JOIN bep_tables t ON t.id = s.table_id
+           WHERE ${doneConds.join(' AND ')}
+           ORDER BY oi.id ASC`,
+          ...doneArgs,
+        );
+      }
+
+      return json({
+        branch_id: branchId,
+        station: station || 'all',
+        counts,
+        held_count: heldCount,
+        items,
+        round_done_items: roundDoneItems,
+        metrics: {
+          completed_today: Number(metricRow?.completed_today) || 0,
+          avg_ticket_sec: Number(metricRow?.avg_ticket_sec) || 0,
+          overdue_count: overdueCount,
+          recall_rounds_count: Number(metricRow?.recall_rounds_count) || 0,
+        },
+        server_now: new Date().toISOString(),
+      }, 200, hdr);
+    }
+
+    // POST /api/kds/rounds/:roundId/hold (Fresh KDS Hold & Fire — giữ cả phiếu hoặc riêng 1 trạm như Bếp Lẩu)
+    m = /^\/api\/kds\/rounds\/(\d+)\/hold$/.exec(path);
+    if (method === 'POST' && m) {
+      const roundId = Number(m[1]);
+      const body = await readJson(req);
+      const hold = Boolean(body.hold);
+      const station = optStr(body.station, 20);
+      const filterStation = station && station !== 'all' && station !== 'expo' && VALID_STATIONS.has(station);
+
+      const out = await db.tx(async tx => {
+        const conds = [
+          'oi.round_id = ?',
+          'oi.branch_id = ?',
+          "oi.kds_status IN ('moi','dang_lam')",
+          '(oi.is_combo_child = true OR NOT EXISTS (SELECT 1 FROM bep_order_items ch WHERE ch.parent_order_item_id = oi.id))',
+        ];
+        const args = [roundId, branchId];
+        if (!hold) conds.push('oi.is_held = true');
+        if (filterStation) {
+          conds.push('oi.station = ?');
+          args.push(station);
+        }
+        const rows = await tx.all(
+          `SELECT oi.id FROM bep_order_items oi WHERE ${conds.join(' AND ')} FOR UPDATE`,
+          ...args,
+        );
+        if (!rows.length) return { ok: true, round_id: roundId, hold, updated_count: 0 };
+        const ids = rows.map(r => r.id);
+        if (hold) {
+          await tx.run(
+            'UPDATE bep_order_items SET is_held = true, held_at = now(), updated_at = now() WHERE id = ANY(?)',
+            ids,
+          );
+        } else {
+          await tx.run(
+            'UPDATE bep_order_items SET is_held = false, held_at = NULL, fired_at = now(), updated_at = now() WHERE id = ANY(?)',
+            ids,
+          );
+        }
+        return { ok: true, round_id: roundId, hold, updated_count: ids.length };
+      });
+      return json(out, 200, hdr);
+    }
+
+    // GET /api/kds/recall (Fresh KDS lịch sử 20 phiếu vừa hoàn thành để gọi lại)
+    if (method === 'GET' && path === '/api/kds/recall') {
+      const doneRows = await db.all(
+        `SELECT oi.id, oi.round_id, oi.item_name, oi.variant_label, oi.modifier_text, oi.note, oi.qty,
+                oi.station, oi.fired_at, oi.created_at, oi.completed_at,
                 r.round_no, t.table_code, t.name AS table_name, t.area
          FROM bep_order_items oi
          JOIN bep_order_rounds r ON r.id = oi.round_id
          JOIN bep_table_sessions s ON s.id = oi.session_id
          JOIN bep_tables t ON t.id = s.table_id
-         WHERE ${conds.join(' AND ')}
-         ORDER BY CASE oi.kds_status WHEN 'moi' THEN 0 WHEN 'dang_lam' THEN 1 ELSE 2 END, oi.created_at ASC, oi.id ASC`,
-        ...args,
+         WHERE oi.branch_id = ?
+           AND oi.kds_status = 'da_len'
+           AND oi.completed_at IS NOT NULL
+           AND (oi.is_combo_child = true OR NOT EXISTS (SELECT 1 FROM bep_order_items ch WHERE ch.parent_order_item_id = oi.id))
+         ORDER BY oi.completed_at DESC, oi.id DESC
+         LIMIT 200`,
+        branchId,
       );
-      const counts = { bep_nuong: 0, bep_nong: 0, bep_lau: 0, bar: 0, total: 0 };
-      for (const r of allRows) {
-        if (r.kds_status !== 'da_len') {
-          if (r.station in counts) counts[r.station]++;
-          counts.total++;
+      const byRound = new Map();
+      for (const r of doneRows) {
+        if (!byRound.has(r.round_id)) {
+          byRound.set(r.round_id, {
+            round_id: r.round_id,
+            round_no: r.round_no,
+            table_code: r.table_code,
+            table_name: r.table_name,
+            area: r.area,
+            completed_at: r.completed_at,
+            _minStart: Date.parse(r.fired_at || r.created_at),
+            _maxDone: Date.parse(r.completed_at),
+            items: [],
+          });
         }
+        const g = byRound.get(r.round_id);
+        const startMs = Date.parse(r.fired_at || r.created_at);
+        const doneMs = Date.parse(r.completed_at);
+        if (startMs < g._minStart) g._minStart = startMs;
+        if (doneMs > g._maxDone) { g._maxDone = doneMs; g.completed_at = r.completed_at; }
+        g.items.push({
+          id: r.id,
+          item_name: r.item_name,
+          variant_label: r.variant_label,
+          modifier_text: r.modifier_text,
+          note: r.note,
+          qty: r.qty,
+          station: r.station,
+          completed_at: r.completed_at,
+        });
       }
-      const items = (station && station !== 'all' && VALID_STATIONS.has(station))
-        ? allRows.filter(r => r.station === station)
-        : allRows;
-      return json({ branch_id: branchId, station: station || 'all', counts, items, server_now: new Date().toISOString() }, 200, hdr);
+      const rounds = [...byRound.values()]
+        .sort((a, b) => b._maxDone - a._maxDone)
+        .slice(0, 20)
+        .map(({ _minStart, _maxDone, ...rest }) => ({
+          ...rest,
+          duration_sec: Math.max(0, Math.round((_maxDone - _minStart) / 1000)),
+        }));
+      return json({ branch_id: branchId, rounds }, 200, hdr);
     }
 
-    // POST /api/kds/items/batch-status (Gom theo món -> 1 chạm cập nhật cả mẻ)
+    // POST /api/kds/rounds/:roundId/recall (Gọi lại phiếu đã hoàn thành về màn bếp)
+    m = /^\/api\/kds\/rounds\/(\d+)\/recall$/.exec(path);
+    if (method === 'POST' && m) {
+      const roundId = Number(m[1]);
+      const body = await readJson(req);
+      const reqIds = Array.isArray(body.item_ids)
+        ? [...new Set(body.item_ids.map(Number).filter(n => Number.isInteger(n) && n > 0))]
+        : [];
+
+      const out = await db.tx(async tx => {
+        const conds = [
+          'oi.round_id = ?',
+          'oi.branch_id = ?',
+          "oi.kds_status = 'da_len'",
+          '(oi.is_combo_child = true OR NOT EXISTS (SELECT 1 FROM bep_order_items ch WHERE ch.parent_order_item_id = oi.id))',
+        ];
+        const args = [roundId, branchId];
+        if (reqIds.length) {
+          conds.push('oi.id = ANY(?)');
+          args.push(reqIds);
+        }
+        const rows = await tx.all(
+          `SELECT oi.id, oi.parent_order_item_id FROM bep_order_items oi WHERE ${conds.join(' AND ')} FOR UPDATE`,
+          ...args,
+        );
+        if (!rows.length) return { ok: true, round_id: roundId, recalled_count: 0 };
+        const ids = rows.map(r => r.id);
+        await tx.run(
+          "UPDATE bep_order_items SET kds_status = 'dang_lam', completed_at = NULL, is_held = false, updated_at = now() WHERE id = ANY(?)",
+          ids,
+        );
+        const parentIds = [...new Set(rows.map(r => r.parent_order_item_id).filter(Boolean))];
+        for (const pid of parentIds) {
+          await tx.run(
+            "UPDATE bep_order_items SET kds_status = 'dang_lam', completed_at = NULL, updated_at = now() WHERE id = ? AND kds_status <> 'da_huy'",
+            pid,
+          );
+        }
+        return { ok: true, round_id: roundId, recalled_count: ids.length };
+      });
+      return json(out, 200, hdr);
+    }
+
+    // POST /api/kds/items/batch-status (Gom theo món / Bump cả phiếu -> 1 chạm cập nhật cả mẻ)
     if (method === 'POST' && path === '/api/kds/items/batch-status') {
       const body = await readJson(req);
       const nextStatus = optStr(body.status || body.kds_status, 20);
@@ -682,8 +895,13 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
 
         const validIds = valid.map(r => r.id);
         await tx.run(
-          'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ANY(?)',
-          nextStatus, validIds,
+          `UPDATE bep_order_items
+           SET kds_status = ?,
+               completed_at = CASE WHEN ?::text = 'da_len' THEN now() ELSE NULL END,
+               is_held = CASE WHEN ?::text = 'da_len' THEN false ELSE is_held END,
+               updated_at = now()
+           WHERE id = ANY(?)`,
+          nextStatus, nextStatus, nextStatus, validIds,
         );
 
         const parentIds = [...new Set(valid.map(r => r.parent_order_item_id).filter(Boolean))];
@@ -695,9 +913,14 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
           if (sibs.length) {
             const allDone = sibs.every(s => s.kds_status === 'da_len');
             const anyWork = sibs.some(s => s.kds_status === 'dang_lam' || s.kds_status === 'da_len');
+            const pSt = allDone ? 'da_len' : (anyWork ? 'dang_lam' : 'moi');
             await tx.run(
-              'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ?',
-              allDone ? 'da_len' : (anyWork ? 'dang_lam' : 'moi'), pid,
+              `UPDATE bep_order_items
+               SET kds_status = ?,
+                   completed_at = CASE WHEN ?::text = 'da_len' THEN now() ELSE NULL END,
+                   updated_at = now()
+               WHERE id = ?`,
+              pSt, pSt, pid,
             );
           }
         }
@@ -706,7 +929,7 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
       return json(out, 200, hdr);
     }
 
-    // PATCH /api/kds/items/:id/status
+    // PATCH /api/kds/items/:id/status (Gạch ngang từng món / Bỏ gạch / Đổi trạng thái)
     m = /^\/api\/kds\/items\/(\d+)\/status$/.exec(path);
     if (method === 'PATCH' && m) {
       const id = Number(m[1]);
@@ -721,8 +944,14 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
         if (item.kds_status === 'cho_duyet') throw new HttpError(409, 'Món chưa được duyệt xuống bếp');
 
         const row = await tx.get(
-          'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ? RETURNING *',
-          nextStatus, id,
+          `UPDATE bep_order_items
+           SET kds_status = ?,
+               completed_at = CASE WHEN ?::text = 'da_len' THEN now() ELSE NULL END,
+               is_held = CASE WHEN ?::text = 'da_len' THEN false ELSE is_held END,
+               updated_at = now()
+           WHERE id = ?
+           RETURNING *`,
+          nextStatus, nextStatus, nextStatus, id,
         );
         if (item.parent_order_item_id) {
           const sibs = await tx.all(
@@ -732,9 +961,14 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
           if (sibs.length) {
             const allDone = sibs.every(s => s.kds_status === 'da_len');
             const anyWork = sibs.some(s => s.kds_status === 'dang_lam' || s.kds_status === 'da_len');
+            const pSt = allDone ? 'da_len' : (anyWork ? 'dang_lam' : 'moi');
             await tx.run(
-              'UPDATE bep_order_items SET kds_status = ?, updated_at = now() WHERE id = ?',
-              allDone ? 'da_len' : (anyWork ? 'dang_lam' : 'moi'), item.parent_order_item_id,
+              `UPDATE bep_order_items
+               SET kds_status = ?,
+                   completed_at = CASE WHEN ?::text = 'da_len' THEN now() ELSE NULL END,
+                   updated_at = now()
+               WHERE id = ?`,
+              pSt, pSt, item.parent_order_item_id,
             );
           }
         }
