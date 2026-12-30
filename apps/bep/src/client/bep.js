@@ -45,6 +45,7 @@ const I = {
 
 const savedView = localStorage.getItem('keng_fkds_view');
 const savedFont = localStorage.getItem('keng_fkds_font');
+const savedBrand = localStorage.getItem('keng_fkds_brand');
 const state = {
   loading: true,
   authenticated: false,
@@ -54,6 +55,7 @@ const state = {
   tab: 'duyet', // 'duyet' | 'kds' | 'bom' | 'menu'
   bomSub: 'stock', // 'stock' | 'recipes' | 'variance'
   station: 'all', // 'all' | 'bep_nuong' | 'bep_nong' | 'bep_lau' | 'bar' | 'expo'
+  kdsBrand: ['fresh', 'toast', 'square', 'qsr'].includes(savedBrand) ? savedBrand : 'fresh',
   kdsView: ['tiled', 'classic', 'split', 'grouped'].includes(savedView) ? savedView : 'tiled',
   kdsHighlight: '',
   kdsDark: localStorage.getItem('keng_fkds_dark') === '1',
@@ -414,7 +416,7 @@ function aggregateKdsItems(items) {
   return [...map.values()].sort((a, b) => b.total_qty - a.total_qty || Date.parse(a.oldest_at) - Date.parse(b.oldest_at));
 }
 
-function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) {
+function renderTicketCard(tk, { isExpo = false, rowStationFilter = null, ticketIdx = 0 } = {}) {
   const rows = rowStationFilter ? tk.rows.filter(r => rowStationFilter.includes(r.station)) : tk.rows;
   const activeRows = rows.filter(r => r.kds_status !== 'da_len');
   const doneRows = rows.filter(r => r.kds_status === 'da_len');
@@ -429,7 +431,8 @@ function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) 
   const hasHl = state.kdsHighlight && rows.some(r => r.item_name === state.kdsHighlight);
   const heldStations = [...new Set(tk.heldItems.map(h => STATION_SHORT[h.station] || h.station))].join(', ');
   const progressPct = totalCount ? Math.round((doneRows.length / totalCount) * 100) : 0;
-  const showStripe = state.station === 'all' || isExpo;
+  const brand = state.kdsBrand;
+  const showStripe = (state.station === 'all' || isExpo) && brand === 'fresh';
   const bumpStAttr = rowStationFilter ? rowStationFilter.join(',') : '';
 
   const expoStrip = isExpo ? `<div class="fk-expo-strip">
@@ -445,9 +448,10 @@ function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) 
 
   return `<article class="fk-ticket fk-${tone} ${hasHl ? 'hl' : ''}" data-round-card="${tk.round_id}">
     <div class="fk-thead">
+      ${brand === 'qsr' && ticketIdx > 0 ? `<span class="fk-qsr-num">${ticketIdx}</span>` : ''}
       <button class="fk-thead-bump" data-bump-round="${tk.round_id}" data-bump-st="${bumpStAttr}" title="Chạm để xong cả phiếu">
         <div class="fk-thead-left">
-          <div class="fk-tname">${esc(tk.table_name)} <span class="fk-round">#${tk.round_no}</span></div>
+          <div class="fk-tname">${esc(tk.table_name)} <span class="fk-round">#${tk.round_no}</span>${(brand === 'toast' || brand === 'square') ? '<span class="fk-dining-tag">Tại bàn</span>' : ''}</div>
           <div class="fk-tmeta">${esc(tk.area)} · ${doneRows.length}/${totalCount} xong${tk.hasNew && !isExpo ? ' · Mới' : ''}</div>
         </div>
         <span class="fk-timer" data-timer-from="${esc(startAt)}">${fmtTimer(startAt)}</span>
@@ -479,6 +483,7 @@ function renderTicketCard(tk, { isExpo = false, rowStationFilter = null } = {}) 
         </button>`;
       }).join('')}
     </div>
+    ${brand === 'square' ? `<div class="fk-sq-foot"><button class="fk-sq-btn" data-bump-round="${tk.round_id}" data-bump-st="${bumpStAttr}">${I.check} Hoàn thành (${activeRows.length} món)</button></div>` : ''}
   </article>`;
 }
 
@@ -489,6 +494,8 @@ function renderKdsTab() {
   const duyetBadge = (state.pulse.pending_approvals || 0) + (state.pulse.open_calls || 0);
   const activeItemQty = items.filter(it => !it.is_held).reduce((s, it) => s + (Number(it.qty) || 1), 0);
   const isExpo = state.station === 'expo';
+  const brand = state.kdsBrand;
+  const brandTitles = { fresh: 'Fresh KDS', toast: 'Toast KDS', square: 'Square KDS', qsr: 'QSR CSK' };
 
   const stBtn = (id, label, cnt) => `<button class="fk-st-tab ${state.station === id ? 'active' : ''}" data-station="${id}">${label}${cnt != null ? ` <span class="fk-st-cnt">${cnt}</span>` : ''}</button>`;
   const viewBtn = (id, ico, label) => `<button class="${state.kdsView === id ? 'active' : ''}" data-kds-view="${id}" title="${label}" aria-label="${label}">${ico}</button>`;
@@ -527,8 +534,8 @@ function renderKdsTab() {
       </article>`;
     }).join('')}</div>`;
   } else if (state.kdsView === 'split' && !isExpo) {
-    const row1 = activeTickets.map(tk => renderTicketCard(tk, { rowStationFilter: ['bep_nuong', 'bep_nong'] })).filter(Boolean).join('');
-    const row2 = activeTickets.map(tk => renderTicketCard(tk, { rowStationFilter: ['bep_lau', 'bar'] })).filter(Boolean).join('');
+    const row1 = activeTickets.map((tk, i) => renderTicketCard(tk, { rowStationFilter: ['bep_nuong', 'bep_nong'], ticketIdx: i + 1 })).filter(Boolean).join('');
+    const row2 = activeTickets.map((tk, i) => renderTicketCard(tk, { rowStationFilter: ['bep_lau', 'bar'], ticketIdx: i + 1 })).filter(Boolean).join('');
     boardHtml = `<div class="fk-split">
       <section class="fk-split-band">
         <div class="fk-split-head">BẾP NƯỚNG &amp; BẾP NÓNG</div>
@@ -540,12 +547,22 @@ function renderKdsTab() {
       </section>
     </div>`;
   } else if (state.kdsView === 'classic' && !isExpo) {
-    boardHtml = `<div class="fk-rail-classic">${activeTickets.map(tk => renderTicketCard(tk)).join('')}</div>`;
+    boardHtml = `<div class="fk-rail-classic">${activeTickets.map((tk, i) => renderTicketCard(tk, { ticketIdx: i + 1 })).join('')}</div>`;
   } else {
-    boardHtml = `<div class="fk-grid-tiled">${activeTickets.map(tk => renderTicketCard(tk, { isExpo })).join('')}</div>`;
+    boardHtml = `<div class="fk-grid-tiled">${activeTickets.map((tk, i) => renderTicketCard(tk, { isExpo, ticketIdx: i + 1 })).join('')}</div>`;
   }
 
-  const sidebarHtml = (state.kdsSummaryOpen && state.kdsView !== 'grouped' && groups.length) ? `<aside class="fk-sidebar">
+  const toastAllDayHtml = (brand === 'toast' && state.kdsSummaryOpen && state.kdsView !== 'grouped' && groups.length)
+    ? `<div class="fk-toast-allday">
+        <span class="fk-tad-lbl">ALL DAY (${activeItemQty})</span>
+        ${groups.map(g => {
+          const active = state.kdsHighlight === g.item_name;
+          return `<button class="fk-tad-chip ${active ? 'active' : ''}" data-kds-hl="${esc(g.item_name)}"><b>${g.total_qty}</b><span>${esc(g.item_name)}</span></button>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const sidebarHtml = (brand !== 'toast' && state.kdsSummaryOpen && state.kdsView !== 'grouped' && groups.length) ? `<aside class="fk-sidebar">
     <div class="fk-side-head">
       <span>Tổng món</span>
       <span class="fk-side-total">${activeItemQty}</span>
@@ -562,19 +579,39 @@ function renderKdsTab() {
     </div>
   </aside>` : '';
 
+  const qsrBumpBarHtml = brand === 'qsr' ? `<div class="fk-qsr-bumpbar" aria-label="QSR Bump Bar">
+    <div class="fk-qsr-keys">
+      ${activeTickets.slice(0, 8).map((tk, i) => {
+        const tone = getTicketTone(tk.startAt, false);
+        return `<button class="fk-qsr-key fk-${tone}" data-bump-round="${tk.round_id}"><b>${i + 1}</b><span>${esc(tk.table_code)}</span></button>`;
+      }).join('')}
+    </div>
+    <button class="fk-qsr-recall" data-kds-panel="recall">${I.recall}<span>RECALL</span></button>
+  </div>` : '';
+
   const hlBanner = state.kdsHighlight ? `<div class="fk-hl-banner">
     <span>Đang lọc món: <strong>${esc(state.kdsHighlight)}</strong></span>
     <button data-kds-hl="${esc(state.kdsHighlight)}">Bỏ chọn ×</button>
   </div>` : '';
 
+  const brandBarHtml = `<div class="fk-brand-bar" role="tablist" aria-label="So sánh 4 giao diện KDS">
+    <span class="fk-brand-lbl">Giao diện:</span>
+    <button class="${brand === 'fresh' ? 'active' : ''}" data-set-brand="fresh">Fresh KDS</button>
+    <button class="${brand === 'toast' ? 'active' : ''}" data-set-brand="toast">Toast KDS</button>
+    <button class="${brand === 'square' ? 'active' : ''}" data-set-brand="square">Square KDS</button>
+    <button class="${brand === 'qsr' ? 'active' : ''}" data-set-brand="qsr">QSR CSK</button>
+    ${brand === 'square' ? `<span class="fk-sq-clock">${fmtClock(new Date().toISOString())}</span>` : ''}
+  </div>`;
+
   return `<div class="fk-root">
+    ${brandBarHtml}
     <header class="fk-top">
       <div class="fk-top-row1">
         <div class="fk-top-brand">
           ${state.kdsFullscreen
             ? `<button class="fk-nav-back" data-toggle-full="1">${I.back}<span>Thoát</span></button>`
             : `<button class="fk-nav-back" data-tab="duyet">${I.back}<span class="fk-desk-lbl">Quản lý</span>${duyetBadge ? `<span class="fk-cnt red">${duyetBadge}</span>` : ''}</button>`}
-          <span class="fk-brand-txt">Fresh KDS</span>
+          <span class="fk-brand-txt">${brandTitles[brand]}</span>
           ${duyetBadge && state.kdsFullscreen ? `<button class="fk-nav-back alert" data-tab="duyet">🛎️ <span class="fk-cnt red">${duyetBadge}</span></button>` : ''}
         </div>
         <div class="fk-top-actions">
@@ -615,11 +652,13 @@ function renderKdsTab() {
       <span>Xong <strong>${metrics.completed_today || 0}</strong></span>
       <span class="${metrics.overdue_count ? 'late' : ''}">Trễ <strong>${metrics.overdue_count || 0}</strong></span>
     </div>
+    ${toastAllDayHtml}
     ${hlBanner}
     <div class="fk-workspace ${sidebarHtml ? 'with-side' : ''}">
       <div class="fk-board">${boardHtml}</div>
       ${sidebarHtml}
     </div>
+    ${qsrBumpBarHtml}
     <footer class="fk-status-bar">
       <div class="fk-kpis">
         <span>Đang mở: <strong>${activeTickets.length} phiếu (${activeItemQty} món)</strong></span>
@@ -627,7 +666,11 @@ function renderKdsTab() {
         <span>Đã xong: <strong>${metrics.completed_today || 0} món</strong></span>
         <span class="${metrics.overdue_count ? 'fk-kpi-late' : ''}">Quá hạn: <strong>${metrics.overdue_count || 0}</strong></span>
       </div>
-      <button class="fk-status-recall" data-kds-panel="recall">${I.recall} Gọi lại phiếu</button>
+      <div class="fk-foot-acts">
+        ${brand === 'toast' ? `<button class="fk-status-recall toast-all" data-toggle-summary="1">All Day</button>` : ''}
+        <button class="fk-status-recall" data-kds-panel="holds">${I.hold} Giữ (${heldCount})</button>
+        <button class="fk-status-recall" data-kds-panel="recall">${I.recall} Gọi lại phiếu</button>
+      </div>
     </footer>
     ${renderKdsOverlays(heldTickets, activeTickets)}
   </div>`;
@@ -955,8 +998,11 @@ function render() {
   document.body.classList.toggle('kds-dark', state.kdsDark && onKds);
   document.body.classList.toggle('fk-mode', onKds);
   document.body.classList.toggle('fk-full', onKds && state.kdsFullscreen);
-  document.body.classList.remove('fk-font-sm', 'fk-font-md', 'fk-font-lg');
-  if (onKds) document.body.classList.add(`fk-font-${state.kdsFont}`);
+  document.body.classList.remove('fk-font-sm', 'fk-font-md', 'fk-font-lg', 'fk-brand-fresh', 'fk-brand-toast', 'fk-brand-square', 'fk-brand-qsr');
+  if (onKds) {
+    document.body.classList.add(`fk-font-${state.kdsFont}`);
+    document.body.classList.add(`fk-brand-${state.kdsBrand}`);
+  }
   if (state.loading) { root.innerHTML = '<div class="b-empty" style="padding-top:80px">Đang tải...</div>'; return; }
   if (!state.authenticated) { renderLogin(); return; }
 
@@ -1037,6 +1083,14 @@ root.addEventListener('click', async e => {
 
   const st = e.target.closest('[data-station]');
   if (st) { state.station = st.dataset.station; state.kdsHighlight = ''; state.kdsTicketMenu = null; await loadCurrentTab(); return; }
+
+  const sb = e.target.closest('[data-set-brand]');
+  if (sb) {
+    state.kdsBrand = sb.dataset.setBrand;
+    localStorage.setItem('keng_fkds_brand', state.kdsBrand);
+    state.kdsTicketMenu = null;
+    render(); return;
+  }
 
   const kv = e.target.closest('[data-kds-view]');
   if (kv) { state.kdsView = kv.dataset.kdsView; localStorage.setItem('keng_fkds_view', state.kdsView); render(); return; }
@@ -1369,3 +1423,12 @@ root.addEventListener('input', e => {
 checkSession();
 setInterval(() => { if (document.visibilityState === 'visible') loadPulse(); }, 8000);
 setInterval(tickFreshTimers, 1000);
+document.addEventListener('keydown', e => {
+  if (state.tab !== 'kds' || state.kdsBrand !== 'qsr' || !state.authenticated) return;
+  if (/input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
+  if (/^[1-9]$/.test(e.key)) {
+    const idx = Number(e.key) - 1;
+    const keys = document.querySelectorAll('.fk-qsr-bumpbar .fk-qsr-key');
+    if (keys[idx]) keys[idx].click();
+  }
+});
