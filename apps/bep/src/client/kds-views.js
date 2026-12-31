@@ -227,7 +227,7 @@ export function renderKdsWorkspace(ctx, { activeTickets, heldTickets, groups, ac
         <div class="kd-top-l">
           ${state.kdsFullscreen
             ? `<button class="kd-back" data-toggle-full="1" aria-label="Thoát toàn màn hình">${I.back}<span class="kd-desk-txt">Thoát</span></button>`
-            : `<button class="kd-back" data-tab="duyet" aria-label="Về quản lý">${I.back}<span class="kd-desk-txt">Quản lý</span>${duyetBadge ? `<em class="kd-dot-red">${duyetBadge}</em>` : ''}</button>`}
+            : `<button class="kd-back" data-tab="duyet" aria-label="Mở Duyệt và Bàn">${I.back}<span class="kd-desk-txt">Duyệt &amp; Bàn</span>${duyetBadge ? `<em class="kd-dot-red">${duyetBadge}</em>` : ''}</button>`}
           <div class="kd-subtabs" role="tablist">
             <button class="${!isDoneTab ? 'active' : ''}" data-kds-sub="active">Đang làm <b>${activeTickets.length}</b></button>
             <button class="${isDoneTab ? 'active' : ''}" data-kds-sub="done">Đã xong <b>${metrics.recall_rounds_count || 0}</b></button>

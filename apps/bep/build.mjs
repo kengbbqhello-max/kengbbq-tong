@@ -42,7 +42,7 @@ const cssBytes = cssOut.outputFiles[0].contents;
 const cssName = `${mode}-${hash8(cssBytes)}.css`;
 writeFileSync(join(DIST, 'assets', cssName), cssBytes);
 
-const title = mode === 'menu' ? 'Kẻng BBQ — Thực đơn & Đặt món' : 'Kẻng BBQ — Duyệt đơn, Bếp KDS & BOM';
+const title = mode === 'menu' ? 'Kẻng BBQ — Thực đơn & Đặt món' : 'Kẻng BBQ — Bếp KDS & Điều phối';
 const themeColor = mode === 'menu' ? '#0E0D0C' : '#1C1917';
 const bgColor = mode === 'menu' ? '#0E0D0C' : '#141210';
 const shortName = mode === 'menu' ? 'Kẻng Menu' : 'Kẻng Bếp';
@@ -63,7 +63,7 @@ const manifest = {
 };
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2), 'utf8');
 
-const swCode = `const C='keng-${mode}-v18';
+const swCode = `const C='keng-${mode}-v19';
 const isHtml=r=>(r.headers.get('content-type')||'').includes('text/html');
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('keng-${mode}-')&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

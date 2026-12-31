@@ -254,11 +254,11 @@ export function buildAll() {
   const SPA_ROUTES = {
     tong: ['trang', 'chi-nhanh', 'tai-khoan', 'quan-ly-cn', 'quan-tri', 'sao-luu'],
     tc: ['tong-quan', 'doanh-thu', 'chi-phi', 'chi-tieu', 'tien-mat-ck', 'bao-cao', 'so-du', 'phan-quyen'],
-    kk: ['tong-quan', 'nhap-hang', 'can-nhap', 'kiem-kho', 'huy-hang', 'ton-kho', 'xuat-dung', 'san-pham', 'ton-dau', 'lich-su', 'kiem-ton'],
+    kk: ['tong-quan', 'nhap-hang', 'can-nhap', 'kiem-kho', 'huy-hang', 'ton-kho', 'bom', 'xuat-dung', 'san-pham', 'ton-dau', 'lich-su', 'kiem-ton'],
     kh: ['tong-quan', 'booking', 'feedback', 'thong-ke', 'cai-dat'],
     nhansu: ['tong-quan', 'duyet', 'xep-ca', 'bang-cong', 'bang-luong', 'nhan-vien', 'danh-gia', 'feedback-khach', 'gop-y', 'ca', 'cai-dat'],
     nv: ['trang-chu', 'dang-ky-ca', 'lich-ca', 'xin-duyet', 'danh-gia', 'feedback-khach', 'danh-gia-nhan-su', 'booking', 'gop-y'],
-    bep: ['duyet', 'kds', 'bom', 'menu-ban'],
+    bep: ['kds', 'duyet', 'menu-ban'],
   };
   const redirectLines = [
     '/ /tong/ 302',

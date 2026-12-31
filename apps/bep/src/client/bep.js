@@ -1,5 +1,6 @@
-// Mobile-first Staff / KDS / BOM App (/bep)
-// Bottom nav 4 tab: Duyệt & Bàn | Bếp KDS | BOM & Tồn kho | Menu & QR
+// Mobile-first Staff & Kitchen Display App (/bep)
+// Bottom nav 3 tab: Bếp KDS (mặc định lên đầu) | Duyệt & Bàn | Menu & QR
+// (Định lượng BOM & Tồn nguyên liệu nằm trong phân hệ Quản lý kho /kk/bom)
 import { CALL_TYPE_LABELS, STATION_LABELS } from '../shared/modifiers.js';
 import { renderKdsWorkspace } from './kds-views.js';
 
@@ -53,8 +54,7 @@ const state = {
   user: null,
   branches: [],
   branchId: 1,
-  tab: 'duyet', // 'duyet' | 'kds' | 'bom' | 'menu'
-  bomSub: 'stock', // 'stock' | 'recipes' | 'variance'
+  tab: 'kds', // 'kds' (mặc định lên đầu) | 'duyet' | 'menu'
   station: 'all', // 'all' | 'bep_nuong' | 'bep_nong' | 'bep_lau' | 'bar' | 'expo'
   kdsSub: 'active', // 'active' | 'done'
   kdsView: ['grid', 'rail', 'split', 'grouped'].includes(savedView) ? savedView : 'grid',
@@ -84,15 +84,10 @@ const state = {
     round_done_items: [],
     metrics: { completed_today: 0, avg_ticket_sec: 0, overdue_count: 0, recall_rounds_count: 0 },
   },
-  bomStock: { kk_connected: false, out_count: 0, low_count: 0, items: [] },
-  bomRecipes: { total_variants: 0, configured_count: 0, recipes: [] },
-  bomIngredients: [],
-  bomVariance: { rows: [], from: '', to: '' },
   menuData: { categories: [], items: [], settings: { require_approval: true, auto_86_from_bom: false } },
   tables: [],
   searchMenu: '',
-  searchRecipe: '',
-  sheet: null, // null | { type:'cancel', item } | { type:'recipe', recipe, lines } | { type:'table', table }
+  sheet: null, // null | { type:'cancel', item } | { type:'table', table }
   toast: null,
   busy: false,
 };
@@ -206,12 +201,6 @@ async function loadCurrentTab(doRender = true) {
       if (state.kdsSub === 'done') {
         state.kdsRecall = await api(`/api/kds/recall?branch_id=${state.branchId}`).catch(() => ({ rounds: [] }));
       }
-    } else if (state.tab === 'bom') {
-      if (state.bomSub === 'stock') state.bomStock = await api(`/api/bom/stock?branch_id=${state.branchId}`);
-      else if (state.bomSub === 'recipes') {
-        const [r, ing] = await Promise.all([api('/api/bom/recipes'), api('/api/bom/ingredients')]);
-        state.bomRecipes = r; state.bomIngredients = ing.ingredients || [];
-      } else state.bomVariance = await api(`/api/bom/variance?branch_id=${state.branchId}`);
     } else if (state.tab === 'menu') {
       const [md, tb] = await Promise.all([api(`/api/menu-manage?branch_id=${state.branchId}`), api(`/api/tables?branch_id=${state.branchId}`)]);
       state.menuData = md; state.tables = tb.tables || [];
@@ -226,7 +215,7 @@ function renderLogin() {
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
         <div class="b-logo"><svg width="20" height="20" viewBox="0 0 128 128"><path d="M64 26L98 92H30L64 26Z" fill="none" stroke="#fff" stroke-width="10" stroke-linejoin="round"/><path d="M64 52c8 10 12 18 12 24a12 12 0 1 1-24 0c0-6 4-14 12-24Z" fill="#fff"/></svg></div>
         <div>
-          <div style="font-size:19px;font-weight:800">Kẻng BBQ — Bếp &amp; BOM</div>
+          <div style="font-size:19px;font-weight:800">Kẻng BBQ — Bếp KDS</div>
           <div class="b-sub">Dùng chung tài khoản Tổng hoặc Kiểm kho</div>
         </div>
       </div>
@@ -574,81 +563,6 @@ function renderKdsOverlays(heldTickets = [], activeTickets = [], groups = []) {
   return html;
 }
 
-function renderBomTab() {
-  const seg = `<div class="b-seg">
-    <button class="${state.bomSub === 'stock' ? 'active' : ''}" data-bom-sub="stock">Tồn real-time</button>
-    <button class="${state.bomSub === 'recipes' ? 'active' : ''}" data-bom-sub="recipes">Định lượng (${state.bomRecipes.configured_count || 0})</button>
-    <button class="${state.bomSub === 'variance' ? 'active' : ''}" data-bom-sub="variance">Hao hụt KK</button>
-  </div>`;
-
-  if (state.bomSub === 'stock') {
-    const { items, out_count, low_count, kk_connected } = state.bomStock;
-    return `${seg}
-      <div class="b-sec-head" style="margin-top:0">
-        <div class="b-sub">${kk_connected ? 'Đang nối tồn kho Kiểm Kho (kk_stock) · ' : ''}Hết: <strong style="color:var(--bad)">${out_count}</strong> · Sắp hết: <strong style="color:var(--warn)">${low_count}</strong></div>
-        <button class="b-btn soft sm" data-sync-kk="1">↻ Đồng bộ KK</button>
-      </div>
-      <div class="b-grid cols-2">
-        ${items.map(s => {
-          const pct = s.kk_avail_qty > 0 ? Math.max(0, Math.min(100, Math.round((s.est_remaining_qty / s.kk_avail_qty) * 100))) : 0;
-          const badge = s.status === 'out' ? '<span class="b-tag bad">Hết tồn ước tính</span>' : (s.status === 'low' ? '<span class="b-tag warn">Sắp hết</span>' : '<span class="b-tag ok">Ổn định</span>');
-          return `<div class="b-card ${s.status === 'out' ? 'urgent' : (s.status === 'low' ? 'warn' : '')}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <strong>${esc(s.name)}</strong>${badge}
-            </div>
-            <div class="b-sub">${esc(s.code)} · ${esc(s.category)} (${esc(s.stock_unit)})</div>
-            <div class="b-kv-row">
-              <div class="b-kv"><span class="b-sub">Tồn KK</span><strong>${s.kk_avail_qty != null ? fmtNum(s.kk_avail_qty) : '—'}</strong></div>
-              <div class="b-kv"><span class="b-sub">BOM hôm nay</span><strong style="color:var(--brand)">−${fmtNum(s.bom_used_today)}</strong></div>
-              <div class="b-kv"><span class="b-sub">Còn ước tính</span><strong>${s.est_remaining_qty != null ? fmtNum(s.est_remaining_qty) : '—'}</strong></div>
-            </div>
-            ${s.kk_avail_qty != null ? `<div class="b-bar-bg"><div class="b-bar-fill ${s.status}" style="width:${pct}%"></div></div>` : ''}
-            ${(s.status !== 'ok' && s.affected_items.length) ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">
-              ${s.affected_items.map(ai => `<button class="b-btn ${ai.in_stock ? 'danger' : 'soft'} sm" data-toggle-stock="${ai.item_id}" data-next-in="${ai.in_stock ? 0 : 1}">${ai.in_stock ? 'Khóa: ' : 'Mở: '}${esc(ai.name)}</button>`).join('')}
-            </div>` : ''}
-          </div>`;
-        }).join('') || '<div class="b-card b-empty">Chưa có nguyên liệu BOM. Bấm "Đồng bộ KK" để kéo từ Kiểm kho.</div>'}
-      </div>`;
-  }
-
-  if (state.bomSub === 'recipes') {
-    const q = state.searchRecipe.trim().toLowerCase();
-    const list = (state.bomRecipes.recipes || []).filter(r => !q || `${r.item_name} ${r.variant_label} ${r.category_name}`.toLowerCase().includes(q));
-    return `${seg}
-      <input class="b-in" id="recipe-search" placeholder="Tìm món để sửa định lượng BOM..." value="${esc(state.searchRecipe)}" style="margin-bottom:10px">
-      <div class="b-grid cols-2">
-        ${list.slice(0, 60).map(r => `<div class="b-card">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-            <div>
-              <strong>${esc(r.item_name)}</strong>
-              <div class="b-sub">${esc(r.category_name)} · ${esc(r.variant_label)} · Giá ${fmtVnd(r.price_vnd)}</div>
-            </div>
-            <span class="b-tag ${r.has_recipe ? 'ok' : 'warn'}">${r.has_recipe ? `FC ${r.food_cost_pct}%` : 'Chưa cài'}</span>
-          </div>
-          ${r.has_recipe ? `<div class="b-sub" style="margin:6px 0">Giá vốn lý thuyết: <strong>${fmtVnd(r.theoretical_cost_vnd)}</strong> (${r.lines.length} nguyên liệu)</div>` : ''}
-          <button class="b-btn soft sm full" style="margin-top:8px" data-edit-recipe="${r.variant_id}">Sửa định lượng</button>
-        </div>`).join('')}
-      </div>`;
-  }
-
-  const rows = state.bomVariance.rows || [];
-  return `${seg}
-    <div class="b-sub" style="margin-bottom:8px">Đối chiếu tiêu hao lý thuyết (BOM) vs xuất dùng thực tế chốt ngày tại Kiểm kho (kk_closes)</div>
-    <div class="b-grid cols-2">
-      ${rows.map(r => `<div class="b-card">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong>${esc(r.name)}</strong>
-          ${r.variance_pct != null ? `<span class="b-tag ${r.variance_pct > 10 ? 'bad' : 'ok'}">${r.variance_pct > 0 ? '+' : ''}${r.variance_pct}%</span>` : '<span class="b-tag">Chưa đủ dữ liệu</span>'}
-        </div>
-        <div class="b-kv-row">
-          <div class="b-kv"><span class="b-sub">Lý thuyết BOM</span><strong>${fmtNum(r.theoretical_qty)} ${esc(r.stock_unit)}</strong></div>
-          <div class="b-kv"><span class="b-sub">Thực tế KK</span><strong>${r.actual_qty != null ? fmtNum(r.actual_qty) : '—'} ${esc(r.stock_unit)}</strong></div>
-          <div class="b-kv"><span class="b-sub">Chênh lệch</span><strong>${r.variance_qty != null ? (r.variance_qty > 0 ? '+' : '') + fmtNum(r.variance_qty) : '—'}</strong></div>
-        </div>
-      </div>`).join('') || '<div class="b-card b-empty">Chưa có dữ liệu đối chiếu.</div>'}
-    </div>`;
-}
-
 function renderMenuTab() {
   const st = state.menuData.settings || {};
   const q = state.searchMenu.trim().toLowerCase();
@@ -665,6 +579,14 @@ function renderMenuTab() {
         <button class="b-toggle ${st.auto_86_from_bom ? 'on' : ''}" data-setting="auto_86_from_bom" data-val="${st.auto_86_from_bom ? 0 : 1}"></button>
       </div>
     </div>
+
+    <a class="b-card" style="margin-bottom:12px;text-decoration:none;color:inherit;display:flex;justify-content:space-between;align-items:center;gap:12px" href="/kk/bom" target="_blank">
+      <div>
+        <strong>📦 Định lượng BOM &amp; Tồn nguyên liệu</strong>
+        <div class="b-sub">Quản lý công thức BOM, tồn real-time và đối chiếu hao hụt nằm trong Kiểm Kho CN</div>
+      </div>
+      <span class="b-tag info" style="flex-shrink:0">Mở trong Kho ↗</span>
+    </a>
 
     <div class="b-sec-head"><h3 class="b-sec-title">Link QR từng bàn (${state.tables.length})</h3></div>
     <div class="b-grid cols-3" style="margin-bottom:14px">
@@ -724,28 +646,6 @@ function renderSheet() {
       </div>
     </div>`;
   }
-  if (state.sheet.type === 'recipe') {
-    const { recipe, lines } = state.sheet;
-    return `<div class="b-backdrop" data-close-sheet="1">
-      <div class="b-sheet" data-stop="1">
-        <div class="b-sheet-head"><span>BOM · ${esc(recipe.item_name)} (${esc(recipe.variant_label)})</span><button data-close-sheet="1">×</button></div>
-        <div class="b-sheet-body">
-          ${lines.map((l, idx) => `<div style="display:grid;grid-template-columns:1fr 90px auto;gap:6px;margin-bottom:8px;align-items:center">
-            <select class="b-in" data-rec-ing="${idx}" style="height:40px">
-              ${state.bomIngredients.map(ig => `<option value="${ig.id}" ${ig.id === Number(l.ingredient_id) ? 'selected' : ''}>${esc(ig.name)} (${esc(ig.recipe_unit)})</option>`).join('')}
-            </select>
-            <input class="b-in" type="number" step="0.1" min="0.1" data-rec-qty="${idx}" value="${esc(l.qty_recipe_unit)}" style="height:40px" placeholder="SL">
-            <button class="b-btn danger sm" data-rec-del="${idx}">×</button>
-          </div>`).join('')}
-          <button class="b-btn soft sm full" data-rec-add="1">+ Thêm nguyên liệu</button>
-        </div>
-        <div class="b-sheet-foot">
-          <button class="b-btn soft" style="flex:1" data-close-sheet="1">Hủy</button>
-          <button class="b-btn primary" style="flex:1" data-save-recipe="${recipe.variant_id}">Lưu định lượng</button>
-        </div>
-      </div>
-    </div>`;
-  }
   return '';
 }
 
@@ -762,15 +662,13 @@ function render() {
   const p = state.pulse;
   const duyetBadge = (p.pending_approvals || 0) + (p.open_calls || 0);
   const kdsBadge = p.kds_pending || 0;
-  const bomBadge = p.low_stock_count || 0;
 
   const navBtn = (id, ico, label, badge) => `<button class="b-nav-pill ${state.tab === id ? 'active' : ''}" data-tab="${id}">${ico} ${label}${badge ? ` <span class="b-badge">${badge}</span>` : ''}</button>`;
   const bnavBtn = (id, ico, label, badge) => `<button class="b-bnav-btn ${state.tab === id ? 'active' : ''}" data-tab="${id}"><span class="b-bnav-ico">${ico}</span>${label}${badge ? `<span class="b-badge">${badge}</span>` : ''}</button>`;
 
   let content = '';
-  if (state.tab === 'duyet') content = renderDuyetTab();
-  else if (state.tab === 'kds') content = renderKdsTab();
-  else if (state.tab === 'bom') content = renderBomTab();
+  if (state.tab === 'kds') content = renderKdsTab();
+  else if (state.tab === 'duyet') content = renderDuyetTab();
   else content = renderMenuTab();
 
   root.innerHTML = `<div class="b-shell">
@@ -778,7 +676,7 @@ function render() {
       <div class="b-top-left">
         <div class="b-logo"><svg width="18" height="18" viewBox="0 0 128 128"><path d="M64 26L98 92H30L64 26Z" fill="none" stroke="#fff" stroke-width="10" stroke-linejoin="round"/><path d="M64 52c8 10 12 18 12 24a12 12 0 1 1-24 0c0-6 4-14 12-24Z" fill="#fff"/></svg></div>
         <div style="min-width:0">
-          <div class="b-title">Kẻng Bếp &amp; BOM</div>
+          <div class="b-title">Kẻng Bếp KDS</div>
           <div class="b-sub">${esc(state.user?.name || '')}</div>
         </div>
       </div>
@@ -788,16 +686,14 @@ function render() {
       </div>
     </header>
     <nav class="b-nav-desk">
-      ${navBtn('duyet', '🛎️', 'Duyệt & Bàn', duyetBadge)}
       ${navBtn('kds', '🔥', 'Bếp KDS', kdsBadge)}
-      ${navBtn('bom', '📦', 'BOM & Kho', bomBadge)}
+      ${navBtn('duyet', '🛎️', 'Duyệt & Bàn', duyetBadge)}
       ${navBtn('menu', '📋', 'Menu & QR', 0)}
     </nav>
     <main class="b-body">${content}</main>
     <nav class="b-bnav">
-      ${bnavBtn('duyet', '🛎️', 'Duyệt', duyetBadge)}
       ${bnavBtn('kds', '🔥', 'Bếp KDS', kdsBadge)}
-      ${bnavBtn('bom', '📦', 'BOM Kho', bomBadge)}
+      ${bnavBtn('duyet', '🛎️', 'Duyệt & Bàn', duyetBadge)}
       ${bnavBtn('menu', '📋', 'Menu QR', 0)}
     </nav>
     ${renderSheet()}
@@ -830,9 +726,6 @@ root.addEventListener('click', async e => {
 
   const tab = e.target.closest('[data-tab]');
   if (tab) { state.tab = tab.dataset.tab; state.kdsTicketMenu = null; state.kdsPanel = null; await loadCurrentTab(); return; }
-
-  const bs = e.target.closest('[data-bom-sub]');
-  if (bs) { state.bomSub = bs.dataset.bomSub; await loadCurrentTab(); return; }
 
   const st = e.target.closest('[data-station]');
   if (st) { state.station = st.dataset.station; state.kdsHighlight = ''; state.kdsTicketMenu = null; await loadCurrentTab(); return; }
@@ -1088,15 +981,6 @@ root.addEventListener('click', async e => {
     return;
   }
 
-  if (e.target.closest('[data-sync-kk]')) {
-    try {
-      const res = await api('/api/bom/ingredients/sync-kk', { method: 'POST', body: { branch_id: state.branchId } });
-      showToast(`Đã đồng bộ ${res.synced} nguyên liệu từ Kiểm kho`, 'ok');
-      await loadCurrentTab();
-    } catch (err) { showToast(err.message, 'bad'); }
-    return;
-  }
-
   const ts = e.target.closest('[data-toggle-stock]');
   if (ts) {
     try {
@@ -1116,63 +1000,19 @@ root.addEventListener('click', async e => {
     } catch (err) { showToast(err.message, 'bad'); }
     return;
   }
-
-  const er = e.target.closest('[data-edit-recipe]');
-  if (er) {
-    const rec = (state.bomRecipes.recipes || []).find(x => x.variant_id === Number(er.dataset.editRecipe));
-    if (rec) {
-      state.sheet = {
-        type: 'recipe',
-        recipe: rec,
-        lines: rec.lines.map(l => ({ ingredient_id: l.ingredient_id, qty_recipe_unit: l.qty_recipe_unit })),
-      };
-      render();
-    }
-    return;
-  }
-
-  if (e.target.closest('[data-rec-add]') && state.sheet?.type === 'recipe') {
-    const first = state.bomIngredients[0];
-    if (!first) { showToast('Chưa có nguyên liệu nào', 'bad'); return; }
-    state.sheet.lines.push({ ingredient_id: first.id, qty_recipe_unit: 100 });
-    render(); return;
-  }
-
-  const rd = e.target.closest('[data-rec-del]');
-  if (rd && state.sheet?.type === 'recipe') {
-    state.sheet.lines.splice(Number(rd.dataset.recDel), 1);
-    render(); return;
-  }
-
-  const sr = e.target.closest('[data-save-recipe]');
-  if (sr && state.sheet?.type === 'recipe') {
-    try {
-      await api(`/api/bom/recipes/${sr.dataset.saveRecipe}`, { method: 'PUT', body: { lines: state.sheet.lines } });
-      state.sheet = null;
-      showToast('Đã lưu định lượng BOM', 'ok');
-      await loadCurrentTab();
-    } catch (err) { showToast(err.message, 'bad'); }
-  }
 });
 
 root.addEventListener('change', async e => {
   if (e.target.id === 'branch-sel') {
     state.branchId = Number(e.target.value);
     await Promise.all([loadPulse(), loadCurrentTab()]);
-  } else if (e.target.dataset.recIng !== undefined && state.sheet?.type === 'recipe') {
-    state.sheet.lines[Number(e.target.dataset.recIng)].ingredient_id = Number(e.target.value);
   }
 });
 
 root.addEventListener('input', e => {
-  if (e.target.dataset.recQty !== undefined && state.sheet?.type === 'recipe') {
-    state.sheet.lines[Number(e.target.dataset.recQty)].qty_recipe_unit = Number(e.target.value);
-  } else if (e.target.id === 'mgr-menu-search') {
+  if (e.target.id === 'mgr-menu-search') {
     state.searchMenu = e.target.value; render();
     const el = document.getElementById('mgr-menu-search'); el?.focus();
-  } else if (e.target.id === 'recipe-search') {
-    state.searchRecipe = e.target.value; render();
-    const el = document.getElementById('recipe-search'); el?.focus();
   }
 });
 

@@ -38,3 +38,7 @@ input.plan{width:92px !important;min-width:0;padding:9px 10px;text-align:right}
   table.opening td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; opacity: .7; margin-bottom: 3px; }
   table.opening input.plan { width: 100% !important; }
 }
+.bom-seg{display:inline-grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--fill);padding:4px;border-radius:12px;margin-bottom:14px;width:min(440px,100%)}
+.bom-seg button{border:0;background:transparent;color:var(--muted);font-weight:700;padding:8px 10px;border-radius:9px;box-shadow:none;min-height:36px;font-size:.86rem}
+.bom-seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.09)}
+.bom-aff{display:flex;flex-wrap:wrap;gap:5px}

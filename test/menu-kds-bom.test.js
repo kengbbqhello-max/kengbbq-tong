@@ -269,3 +269,29 @@ test('Fresh KDS Strike-Through từng món giữ item trong round_done_items và
   assert.equal(q2.items.filter(x => x.round_id === ord.round_id).length, 7);
   assert.ok(!q2.round_done_items.some(x => x.id === target.id));
 });
+
+test('Quản lý kho (/kk/api/bom/*) trả về tồn BOM real-time, công thức & hao hụt bằng cookie sid_kk', async () => {
+  const kkLogin = await req('POST', '/kk/api/auth/login', { body: { username: 'admin', password: 'demo1234' } });
+  assert.equal(kkLogin.status, 200);
+  const kkCookie = (kkLogin.headers.getSetCookie?.() || []).map(c => c.split(';')[0]).join('; ');
+  assert.ok(kkCookie.includes('sid_kk='));
+
+  const stRes = await req('GET', '/kk/api/bom/stock', { cookie: kkCookie });
+  assert.equal(stRes.status, 200);
+  const st = await stRes.json();
+  assert.equal(st.ready, true);
+  assert.ok(Array.isArray(st.items) && st.items.length > 0);
+
+  const recRes = await req('GET', '/kk/api/bom/recipes', { cookie: kkCookie });
+  assert.equal(recRes.status, 200);
+  const rec = await recRes.json();
+  assert.equal(rec.ready, true);
+  assert.ok(rec.total_variants >= 156);
+  assert.ok(rec.ingredients.length > 0);
+
+  const varRes = await req('GET', '/kk/api/bom/variance', { cookie: kkCookie });
+  assert.equal(varRes.status, 200);
+  const vr = await varRes.json();
+  assert.equal(vr.ready, true);
+  assert.equal(vr.kk_closes_connected, true);
+});

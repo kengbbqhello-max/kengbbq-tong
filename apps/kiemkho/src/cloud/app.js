@@ -11,6 +11,13 @@ import { kkSummary } from './summary.js';
 import { verifySsoWeb, ssoFail } from './sso.js';
 import { edgeCacheJson } from './pg.js';
 import { signSession, verifySession, persistRevoke, syncRevocations, cookieStr } from './session-cookie.js';
+import {
+  resolveEffectiveBomByVariant,
+  calcRecipeLineMetrics,
+  computeRealtimeBomStock,
+  getBomVariance,
+  syncIngredientsFromKk,
+} from '../../../bep/src/cloud/bom.js';
 
 
 // ---------- tiện ích ----------
@@ -970,6 +977,119 @@ export function createApp({ demo = false, syncSecret = '', sessionSecret = '', k
     return await tx(async () => { const s = await q1('select s.*, p.price pprice from kk_stock s join kk_products p on p.id = s.product_id where s.branch_id = ? and s.product_id = ?', b, w.product_id);
       if (ok) { if (!s || avail(s) < w.qty) throw bad(`Tồn kho chỉ còn ${s ? avail(s) : 0}, ít hơn số lượng hủy`, 409); await run('update kk_stock set huy_qty = huy_qty + ? where branch_id = ? and product_id = ?', w.qty, b, w.product_id); }
       await run('update kk_waste set status = ?, solution = ?, response = ?, price = ?, decided_by = ?, decided_at = ? where id = ?', ok ? 'duyet' : 'tu_choi', solution, response, s ? priceOf(s) : 0, user.id, now().toISOString(), w.id); return { ok: true }; });
+  });
+
+  // ---------- định lượng BOM, tồn real-time & hao hụt lý thuyết vs thực tế ----------
+  const hasBomTables = async () => !!(await q1("select to_regclass('public.bep_ingredients') as t"))?.t;
+  const bomBranch = async (user, req, query) => {
+    if (user.branch_id) return Number(user.branch_id);
+    const brs = await activeBranches();
+    const pick = Number(req.headers['x-branch'] || query.branch_id || query.branch || 0);
+    if (pick > 0 && brs.some(b => b.id === pick)) return pick;
+    return brs[0]?.id || 1;
+  };
+  R('GET', '/api/bom/stock', async ({ user, req, query }) => {
+    needMgr(user);
+    if (!await hasBomTables()) return { ready: false, branch_id: 1, kk_connected: true, out_count: 0, low_count: 0, items: [] };
+    const branchId = await bomBranch(user, req, query);
+    const data = await computeRealtimeBomStock(cur(), branchId, todayStr());
+    return { ready: true, ...data };
+  });
+  R('GET', '/api/bom/recipes', async ({ user }) => {
+    needMgr(user);
+    if (!await hasBomTables()) return { ready: false, total_variants: 0, configured_count: 0, recipes: [], ingredients: [] };
+    const db = cur();
+    const [variants, ingredients, bomMap] = await Promise.all([
+      db.all(
+        `SELECT v.id AS variant_id, v.item_id, v.label AS variant_label, v.price_vnd, v.sku,
+                i.name AS item_name, i.is_combo, i.station, i.in_stock,
+                c.slug AS category_slug, c.name AS category_name
+         FROM bep_item_variants v
+         JOIN bep_items i ON i.id = v.item_id
+         JOIN bep_categories c ON c.id = i.category_id
+         WHERE v.active = true AND i.active = true
+         ORDER BY c.sort_order, i.sort_order, v.sort_order`,
+      ),
+      db.all('SELECT * FROM bep_ingredients WHERE active = true ORDER BY category, name'),
+      resolveEffectiveBomByVariant(db),
+    ]);
+    const recipes = variants.map(v => {
+      const lines = (bomMap.get(v.variant_id) || []).map(l => {
+        const mt = calcRecipeLineMetrics(l);
+        return {
+          ingredient_id: l.ingredient_id,
+          code: l.code,
+          ingredient_name: l.ingredient_name,
+          qty_recipe_unit: Number(l.qty_recipe_unit),
+          recipe_unit: l.recipe_unit,
+          stock_unit: l.stock_unit,
+          waste_pct: mt.waste_pct,
+          cost_vnd: Math.round(mt.cost_vnd),
+          source: l.source || 'direct',
+        };
+      });
+      const cost = Math.round(lines.reduce((s, l) => s + l.cost_vnd, 0));
+      const price = Number(v.price_vnd) || 0;
+      return {
+        ...v,
+        price_vnd: price,
+        has_recipe: lines.length > 0,
+        theoretical_cost_vnd: cost,
+        food_cost_pct: price > 0 ? Math.round((cost / price) * 1000) / 10 : 0,
+        lines,
+      };
+    });
+    return { ready: true, total_variants: recipes.length, configured_count: recipes.filter(r => r.has_recipe).length, recipes, ingredients };
+  });
+  R('POST', '/api/bom/recipes/:variantId', async ({ user, params, body }) => {
+    needMgr(user);
+    if (!await hasBomTables()) throw bad('Chưa khởi tạo bảng BOM', 400);
+    const db = cur(), variantId = int(params.variantId, 'biến thể món', { min: 1 });
+    const v = await db.get('SELECT id, price_vnd FROM bep_item_variants WHERE id = ?', variantId);
+    if (!v) throw bad('Không tìm thấy biến thể món', 404);
+    const lines = Array.isArray(body.lines) ? body.lines : [];
+    await db.tx(async t => {
+      await t.run('DELETE FROM bep_recipes WHERE variant_id = ?', variantId);
+      const seen = new Set();
+      for (const l of lines) {
+        const ingId = Number(l.ingredient_id), qv = Number(l.qty_recipe_unit);
+        if (!Number.isInteger(ingId) || ingId <= 0 || !Number.isFinite(qv) || qv <= 0 || seen.has(ingId)) continue;
+        seen.add(ingId);
+        const waste = l.waste_pct === null || l.waste_pct === undefined || l.waste_pct === '' ? null : Math.max(0, Math.min(99, Number(l.waste_pct)));
+        await t.run('INSERT INTO bep_recipes (variant_id, ingredient_id, qty_recipe_unit, waste_pct, note) VALUES (?, ?, ?, ?, ?)',
+          variantId, ingId, qv, waste, str(l.note || '', 'ghi chú', 200, false));
+      }
+    });
+    const bomMap = await resolveEffectiveBomByVariant(db, [variantId]);
+    const saved = (bomMap.get(variantId) || []).map(l => ({
+      ingredient_id: l.ingredient_id,
+      ingredient_name: l.ingredient_name,
+      qty_recipe_unit: Number(l.qty_recipe_unit),
+      recipe_unit: l.recipe_unit,
+      cost_vnd: Math.round(calcRecipeLineMetrics(l).cost_vnd),
+    }));
+    const cost = saved.reduce((s, l) => s + l.cost_vnd, 0);
+    return { variant_id: variantId, lines: saved, theoretical_cost_vnd: cost, food_cost_pct: v.price_vnd > 0 ? Math.round((cost / v.price_vnd) * 1000) / 10 : 0 };
+  });
+  R('GET', '/api/bom/variance', async ({ user, req, query }) => {
+    needMgr(user);
+    if (!await hasBomTables()) return { ready: false, rows: [], from: todayStr(), to: todayStr(), kk_closes_connected: true };
+    const branchId = await bomBranch(user, req, query);
+    const data = await getBomVariance(cur(), { branchId, from: query.from, to: query.to });
+    return { ready: true, ...data };
+  });
+  R('POST', '/api/bom/sync-kk', async ({ user, req, body }) => {
+    needMgr(user);
+    if (!await hasBomTables()) throw bad('Chưa khởi tạo bảng BOM', 400);
+    const branchId = body?.branch_id ? Number(body.branch_id) : await bomBranch(user, req, {});
+    return await syncIngredientsFromKk(cur(), branchId);
+  });
+  R('POST', '/api/bom/items/:id/stock', async ({ user, params, body }) => {
+    needMgr(user);
+    if (!await hasBomTables()) throw bad('Chưa khởi tạo bảng BOM', 400);
+    const id = int(params.id, 'món', { min: 1 }), inStock = Boolean(body.in_stock);
+    await cur().run('UPDATE bep_items SET in_stock = ? WHERE id = ?', inStock, id);
+    return { ok: true, id, in_stock: inStock };
   });
 
   // ---------- nhận chi nhánh + tài khoản + hàng từ KẺNG BBQ TỔNG / Kho Tổng ----------

@@ -385,9 +385,118 @@ async function sanPham(el, signal) {
   $$('[data-x]', el).forEach(b => b.onclick = safe(async () => { if (await confirmBox('Xóa hàng này khỏi danh sách?')) { await post(`/api/products/${b.dataset.x}/delete`); sanPham(el); } }));
 }
 
+// ================= ĐỊNH LƯỢNG BOM & TỒN REAL-TIME =================
+let bomTab = 'stock', bomQ = '', bomFrom = addDays(today(), -6), bomTo = today();
+async function bomPage(el, signal) {
+  const draw = async (sig) => {
+    const seg = `<div class="bom-seg" role="tablist">
+      <button type="button" class="${bomTab === 'stock' ? 'on' : ''}" data-btab="stock">Tồn real-time</button>
+      <button type="button" class="${bomTab === 'recipes' ? 'on' : ''}" data-btab="recipes">Định lượng món</button>
+      <button type="button" class="${bomTab === 'variance' ? 'on' : ''}" data-btab="variance">Hao hụt KK</button>
+    </div>`;
+
+    if (bomTab === 'stock') {
+      const d = await api('/api/bom/stock', { signal: sig });
+      const items = d.items || [];
+      el.innerHTML = `<div class="page-head"><div><h1>Định lượng BOM &amp; Tồn kho</h1><div class="upd">Trừ tồn ước tính theo đơn bếp KDS real-time, không ghi đè số liệu chốt kiểm kho cuối ngày</div></div>
+        <div class="row" style="flex:0 0 auto"><button class="primary" id="syncKk">${ic('plus')} Đồng bộ nguyên liệu KK</button></div></div>${seg}
+        ${!d.ready ? '<div class="card empty">Phân hệ BOM chưa được khởi tạo bảng trên cơ sở dữ liệu.</div>' : `
+        <div class="kpis">
+          <div class="tile"><div class="kh">${gi('box')}<span>Nguyên liệu BOM</span></div><div class="big">${items.length}</div><div class="muted">đang theo dõi theo món</div></div>
+          <div class="tile ${d.out_count ? 'warn' : ''}"><div class="kh">${gi('alert')}<span>Hết tồn ước tính</span></div><div class="big">${d.out_count}</div><div class="muted">cần kiểm tra hoặc khóa món</div></div>
+          <div class="tile ${d.low_count ? 'warn' : ''}"><div class="kh">${gi('truck')}<span>Sắp hết (dưới min)</span></div><div class="big">${d.low_count}</div><div class="muted">dựa trên tồn min Kiểm kho</div></div>
+        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Nguyên liệu</th><th class="num">Tồn KK</th><th class="num">BOM hôm nay</th><th class="num">Còn ước tính</th><th>Trạng thái</th><th>Món liên quan</th></tr></thead><tbody>
+          ${items.map(s => {
+            const stBadge = s.status === 'out' ? '<span class="badge bad">Hết ước tính</span>' : (s.status === 'low' ? '<span class="badge warn">Sắp hết</span>' : '<span class="badge ok">Ổn định</span>');
+            const aff = (s.affected_items || []).slice(0, 3).map(ai => `<button type="button" class="sm ${ai.in_stock ? 'danger' : ''}" data-tog-item="${ai.item_id}" data-in="${ai.in_stock ? 0 : 1}">${ai.in_stock ? 'Khóa: ' : 'Mở: '}${esc(ai.name)}</button>`).join(' ');
+            return `<tr>
+              <td><b>${esc(s.name)}</b><div class="muted">${esc(s.code)} · ${esc(s.category)}</div></td>
+              <td class="num">${s.kk_avail_qty != null ? `${num(s.kk_avail_qty)} ${esc(s.stock_unit)}` : '—'}</td>
+              <td class="num" style="color:var(--brand);font-weight:700">${s.bom_used_today > 0 ? `−${num(s.bom_used_today)}` : '0'} ${esc(s.stock_unit)}</td>
+              <td class="num"><b>${s.est_remaining_qty != null ? `${num(s.est_remaining_qty)} ${esc(s.stock_unit)}` : '—'}</b></td>
+              <td>${stBadge}</td>
+              <td>${s.status !== 'ok' && aff ? `<div class="bom-aff">${aff}</div>` : `<span class="muted">${(s.affected_items || []).length} món</span>`}</td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="6" class="empty">Chưa có nguyên liệu BOM. Bấm "Đồng bộ nguyên liệu KK" ở góc phải.</td></tr>'}
+        </tbody></table></div></div>`}`;
+      $('#syncKk', el)?.addEventListener('click', safe(async () => {
+        const r = await post('/api/bom/sync-kk', {});
+        clearSwrCache();
+        toast(`Đã đồng bộ ${r.synced || 0} nguyên liệu từ Kiểm kho`);
+        await draw();
+      }));
+      $$('[data-tog-item]', el).forEach(b => b.onclick = safe(async () => {
+        await post(`/api/bom/items/${b.dataset.togItem}/stock`, { in_stock: b.dataset.in === '1' });
+        toast(b.dataset.in === '1' ? 'Đã mở bán lại món trên menu' : 'Đã khóa món tạm hết trên menu');
+        await draw();
+      }));
+    } else if (bomTab === 'recipes') {
+      const d = await api('/api/bom/recipes', { signal: sig });
+      const ings = d.ingredients || [];
+      const q = bomQ.trim().toLowerCase();
+      const list = (d.recipes || []).filter(r => !q || `${r.item_name} ${r.variant_label} ${r.category_name}`.toLowerCase().includes(q));
+      el.innerHTML = `<div class="page-head"><div><h1>Định lượng món ăn (BOM)</h1><div class="upd">Đã cấu hình <b>${d.configured_count || 0}/${d.total_variants || 0}</b> biến thể món · tự tính giá vốn lý thuyết &amp; Food Cost %</div></div></div>${seg}
+        <div class="toolbar"><input id="bomSearch" placeholder="Tìm món ăn, combo, nhóm món..." value="${esc(bomQ)}" style="flex:1;min-width:220px"></div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Món &amp; Biến thể</th><th class="num">Giá bán</th><th class="num">Giá vốn BOM</th><th class="num">Food Cost</th><th>Nguyên liệu</th><th></th></tr></thead><tbody>
+          ${list.slice(0, 80).map(r => `<tr>
+            <td><b>${esc(r.item_name)}</b><div class="muted">${esc(r.category_name)} · ${esc(r.variant_label)}</div></td>
+            <td class="num">${vnd(r.price_vnd)}</td>
+            <td class="num">${r.has_recipe ? vnd(r.theoretical_cost_vnd) : '—'}</td>
+            <td class="num"><span class="badge ${!r.has_recipe ? 'warn' : (r.food_cost_pct > 45 ? 'bad' : 'ok')}">${r.has_recipe ? r.food_cost_pct + '%' : 'Chưa cài'}</span></td>
+            <td><span class="muted">${r.lines.length ? r.lines.map(l => `${esc(l.ingredient_name)} ${num(l.qty_recipe_unit)}${esc(l.recipe_unit)}`).slice(0, 2).join(', ') + (r.lines.length > 2 ? ` +${r.lines.length - 2}` : '') : 'Chưa có'}</span></td>
+            <td class="num"><button type="button" class="sm" data-rec="${r.variant_id}">Sửa BOM</button></td>
+          </tr>`).join('') || '<tr><td colspan="6" class="empty">Không tìm thấy món phù hợp.</td></tr>'}
+        </tbody></table></div></div>`;
+      const sIn = $('#bomSearch', el);
+      sIn?.addEventListener('input', e => { bomQ = e.target.value; draw().then(() => { const x = $('#bomSearch', el); if (x) { x.focus(); x.setSelectionRange(bomQ.length, bomQ.length); } }); });
+      $$('[data-rec]', el).forEach(b => b.onclick = () => {
+        const rec = (d.recipes || []).find(x => x.variant_id === Number(b.dataset.rec));
+        if (!rec) return;
+        const m = modal(`<h2>BOM · ${esc(rec.item_name)} (${esc(rec.variant_label)})</h2><p class="muted">Giá bán: <b>${vnd(rec.price_vnd)}</b> · Nhập định lượng nguyên liệu cho 1 phần.</p><form id="f"><div id="ls"></div><p><button type="button" id="addL">${ic('plus')} Thêm nguyên liệu</button></p><div class="row"><button type="button" data-close>Hủy</button><button class="primary">Lưu định lượng</button></div></form>`);
+        const addLine = (ingId = ings[0]?.id, qtyVal = 100) => {
+          if (!ings.length) return toast('Chưa có nguyên liệu BOM — hãy bấm Đồng bộ nguyên liệu KK trước', true);
+          const row = document.createElement('div'); row.className = 'rline nv';
+          row.innerHTML = `<select class="s">${ings.map(ig => `<option value="${ig.id}" ${ig.id === Number(ingId) ? 'selected' : ''}>${esc(ig.name)} (${esc(ig.recipe_unit)})</option>`).join('')}</select><input class="q" type="number" step="any" min="0.1" value="${qtyVal}" required placeholder="Định lượng"><button type="button" class="icon-btn" aria-label="Xóa dòng">${ic('x')}</button>`;
+          $('button', row).onclick = () => row.remove();
+          $('#ls', m).append(row);
+        };
+        if (rec.lines.length) rec.lines.forEach(l => addLine(l.ingredient_id, l.qty_recipe_unit));
+        else addLine();
+        $('#addL', m).onclick = () => addLine();
+        $('#f', m).onsubmit = safe(async e => {
+          e.preventDefault();
+          const lines = $$('.rline', m).map(r => ({ ingredient_id: Number($('.s', r).value), qty_recipe_unit: Number($('.q', r).value) }));
+          const res = await post(`/api/bom/recipes/${rec.variant_id}`, { lines });
+          m.close();
+          toast(`Đã lưu BOM · Food Cost ${res.food_cost_pct}%`);
+          await draw();
+        });
+      });
+    } else {
+      const d = await api(`/api/bom/variance?from=${bomFrom}&to=${bomTo}`, { signal: sig });
+      const rows = d.rows || [];
+      el.innerHTML = `<div class="page-head"><div><h1>Đối chiếu hao hụt BOM vs Kiểm kho</h1><div class="upd">So sánh tiêu hao lý thuyết từ đơn bán (BOM) với xuất dùng thực tế chốt ngày (kk_closes)</div></div></div>${seg}
+        <div class="toolbar"><label>Từ <input type="date" id="bf" value="${bomFrom}"></label><label>Đến <input type="date" id="bt" value="${bomTo}"></label><button type="button" class="primary" id="bgo">Xem đối chiếu</button></div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Nguyên liệu</th><th class="num">Lý thuyết BOM</th><th class="num">Thực tế chốt KK</th><th class="num">Chênh lệch</th><th class="num">% Hao hụt</th></tr></thead><tbody>
+          ${rows.map(r => `<tr>
+            <td><b>${esc(r.name)}</b><div class="muted">${esc(r.code)}</div></td>
+            <td class="num">${num(r.theoretical_qty)} ${esc(r.stock_unit)}</td>
+            <td class="num">${r.actual_qty != null ? `${num(r.actual_qty)} ${esc(r.stock_unit)}` : '—'}</td>
+            <td class="num">${r.variance_qty != null ? `${r.variance_qty > 0 ? '+' : ''}${num(r.variance_qty)} ${esc(r.stock_unit)}` : '—'}</td>
+            <td class="num">${r.variance_pct != null ? `<span class="badge ${r.variance_pct > 10 ? 'bad' : 'ok'}">${r.variance_pct > 0 ? '+' : ''}${r.variance_pct}%</span>` : '<span class="muted">Chưa đủ</span>'}</td>
+          </tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có dữ liệu đối chiếu trong khoảng ngày này.</td></tr>'}
+        </tbody></table></div></div>`;
+      $('#bgo', el)?.addEventListener('click', () => { bomFrom = $('#bf', el).value || bomFrom; bomTo = $('#bt', el).value || bomTo; draw(); });
+    }
+    $$('[data-btab]', el).forEach(b => b.onclick = () => { bomTab = b.dataset.btab; draw(); });
+  };
+  await draw(signal);
+}
+
 // ================= KHUNG TRANG, ĐĂNG NHẬP =================
 const ITEMS = [{ id: 'tong-quan', label: 'Tổng quan', icon: 'chart', fn: tongQuan, mgr: true }, { id: 'nhap-hang', label: 'Nhập hàng', icon: 'inbox', fn: nhapHang }, { id: 'can-nhap', label: 'Cần nhập hàng', short: 'Cần nhập', icon: 'truck', fn: canNhap, mgr: true }, { id: 'kiem-kho', label: 'Kiểm kho', icon: 'clipboard', fn: kiemKho },
-  { id: 'huy-hang', label: 'Hủy hàng', icon: 'alert', fn: huyHang }, { id: 'ton-kho', label: 'Tồn kho', icon: 'box', fn: tonKho, mgr: true }, { id: 'xuat-dung', label: 'Xuất dùng', icon: 'table', fn: xuatDung, mgr: true }, { id: 'san-pham', label: 'Sản phẩm', icon: 'tag', fn: sanPham, mgr: true }, { id: 'ton-dau', label: 'Tồn đầu kỳ', icon: 'box', fn: tonDau, mgr: true, hidden: true }, { id: 'lich-su', label: 'Lịch sử sửa', icon: 'table', fn: lichSu, mgr: true, hidden: true }, { id: 'kiem-ton', label: 'Kiểm tra tồn', icon: 'box', fn: kiemTon, mgr: true, hidden: true }];
+  { id: 'huy-hang', label: 'Hủy hàng', icon: 'alert', fn: huyHang }, { id: 'ton-kho', label: 'Tồn kho', icon: 'box', fn: tonKho, mgr: true }, { id: 'bom', label: 'Định lượng BOM', short: 'BOM', icon: 'clipboard', fn: bomPage, mgr: true }, { id: 'xuat-dung', label: 'Xuất dùng', icon: 'table', fn: xuatDung, mgr: true }, { id: 'san-pham', label: 'Sản phẩm', icon: 'tag', fn: sanPham, mgr: true }, { id: 'ton-dau', label: 'Tồn đầu kỳ', icon: 'box', fn: tonDau, mgr: true, hidden: true }, { id: 'lich-su', label: 'Lịch sử sửa', icon: 'table', fn: lichSu, mgr: true, hidden: true }, { id: 'kiem-ton', label: 'Kiểm tra tồn', icon: 'box', fn: kiemTon, mgr: true, hidden: true }];
 
 const clearCache = () => {
   clearAllClientCache();
@@ -409,6 +518,7 @@ async function boot() {
         if (id === 'tong-quan') return { apis: ['/api/overview', '/api/low'] };
         if (id === 'can-nhap') return { apis: ['/api/low'] };
         if (id === 'ton-kho') return { apis: ['/api/stock'] };
+        if (id === 'bom') return { apis: ['/api/bom/stock'] };
         if (id === 'san-pham') return { apis: ['/api/products', '/api/categories'] };
         if (id === 'huy-hang') return { apis: ['/api/waste'] };
         if (id === 'nhap-hang') return { apis: [`/api/receipts?from=${addDays(t, -13)}&to=${t}`] };
