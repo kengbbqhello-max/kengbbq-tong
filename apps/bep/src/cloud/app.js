@@ -11,7 +11,7 @@ import {
   getBomVariance,
   syncIngredientsFromKk,
 } from './bom.js';
-import { seedMenuCatalog } from './seed.js';
+import { seedMenuCatalog, getStaticPreviewCatalog } from './seed.js';
 import { CALL_TYPES, getBusinessDate } from '../shared/modifiers.js';
 
 const VALID_STATIONS = new Set(['bep_nuong', 'bep_nong', 'bep_lau', 'bar']);
@@ -176,6 +176,8 @@ function calcModifiersFromRequest(item, selectedMods) {
 
 export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
   const secret = sessionSecret || syncSecret || 'keng-bep-local-secret';
+  const previewSessions = new Map();
+  let previewSeq = 1;
 
   async function requireAuth(db, req, hdr) {
     const u = await getBepUser(db, req, secret, hdr);
@@ -183,8 +185,128 @@ export function createBepApp({ sessionSecret = '', syncSecret = '' } = {}) {
     return u;
   }
 
+  function handleGuestPreview(req, url, method, branches) {
+    const path = url.pathname;
+    const { menu, tables, variantById } = getStaticPreviewCatalog();
+    const br = branches[0] || { id: 1, name: 'Kẻng BBQ Quận 1', address: '' };
+    const getSess = qr => {
+      const s = previewSessions.get(qr);
+      if (!s) return { session_open: false, session: null, rounds: [], items: [], subtotal_vnd: 0, item_count: 0, open_calls: [] };
+      const subtotal = s.items.reduce((sum, it) => sum + (Number(it.unit_price_vnd) + Number(it.modifier_price_vnd)) * Number(it.qty), 0);
+      return {
+        session_open: true,
+        session: { id: s.id, status: s.status, guest_count: 2, opened_at: s.opened_at },
+        rounds: s.rounds,
+        items: s.items,
+        subtotal_vnd: subtotal,
+        item_count: s.items.reduce((sum, it) => sum + Number(it.qty), 0),
+        open_calls: s.calls,
+      };
+    };
+
+    if (method === 'GET' && path === '/api/tables') {
+      return json({
+        branches: [br],
+        tables: tables.map(t => ({ ...t, branch_id: br.id, is_open: previewSessions.has(t.qr_token) })),
+        preview_mode: true,
+      });
+    }
+
+    let m = /^\/api\/table\/([^/]+)$/.exec(path);
+    if (method === 'GET' && m) {
+      const qr = decodeURIComponent(m[1]);
+      const tbl = tables.find(t => t.qr_token === qr) || tables[0];
+      return json({
+        table: { ...tbl, branch_id: br.id, branch_name: br.name },
+        settings: { branch_id: br.id, require_approval: true, require_pin: false, auto_86_from_bom: false },
+        menu,
+        preview_mode: true,
+        ...getSess(tbl.qr_token),
+      });
+    }
+
+    m = /^\/api\/session\/([^/]+)$/.exec(path);
+    if (method === 'GET' && m) {
+      const qr = decodeURIComponent(m[1]);
+      return json({ preview_mode: true, ...getSess(qr) });
+    }
+
+    m = /^\/api\/table\/([^/]+)\/order$/.exec(path);
+    if (method === 'POST' && m) {
+      const qr = decodeURIComponent(m[1]);
+      return readJson(req).then(body => {
+        const reqItems = Array.isArray(body.items) ? body.items : [];
+        if (!reqItems.length) throw new HttpError(400, 'Giỏ hàng đang trống');
+        let s = previewSessions.get(qr);
+        if (!s) {
+          s = { id: previewSeq++, status: 'open', opened_at: new Date().toISOString(), rounds: [], items: [], calls: [] };
+          previewSessions.set(qr, s);
+        }
+        const roundNo = s.rounds.length + 1;
+        const roundId = previewSeq++;
+        const nowIso = new Date().toISOString();
+        s.rounds.push({ id: roundId, session_id: s.id, round_no: roundNo, approval_status: 'cho_duyet', note: optStr(body.note, 250), created_at: nowIso });
+        for (const ri of reqItems) {
+          const v = variantById.get(Number(ri.variant_id));
+          if (!v) continue;
+          const mod = calcModifiersFromRequest(v, ri.modifiers);
+          s.items.push({
+            id: previewSeq++,
+            round_id: roundId,
+            session_id: s.id,
+            variant_id: v.id,
+            item_name: v.item_name,
+            variant_label: v.label,
+            unit_price_vnd: v.price_vnd,
+            modifier_text: mod.text,
+            modifier_price_vnd: mod.price,
+            qty: Math.max(1, Math.min(50, Number(ri.qty) || 1)),
+            note: optStr(ri.note, 200),
+            station: v.station,
+            kds_status: 'cho_duyet',
+            is_combo_child: false,
+            created_at: nowIso,
+          });
+        }
+        return json({ session_id: s.id, round_id: roundId, round_no: roundNo, approval_status: 'cho_duyet', preview_mode: true }, 201);
+      });
+    }
+
+    m = /^\/api\/table\/([^/]+)\/call$/.exec(path);
+    if (method === 'POST' && m) {
+      const qr = decodeURIComponent(m[1]);
+      return readJson(req).then(body => {
+        const callType = String(body.call_type || '').trim();
+        if (!VALID_CALL_TYPES.has(callType)) throw new HttpError(400, 'Loại yêu cầu không hợp lệ');
+        const call = { id: previewSeq++, call_type: callType, note: optStr(body.note, 200), status: 'open', created_at: new Date().toISOString() };
+        const s = previewSessions.get(qr);
+        if (s) s.calls.unshift(call);
+        return json({ call, preview_mode: true }, 201);
+      });
+    }
+
+    m = /^\/api\/table\/([^/]+)\/feedback$/.exec(path);
+    if (method === 'POST' && m) {
+      return readJson(req).then(body => {
+        const rating = Number(body.rating);
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'Số sao đánh giá phải từ 1 đến 5');
+        return json({ feedback: { id: previewSeq++, rating, comment: optStr(body.comment, 400) }, preview_mode: true }, 201);
+      });
+    }
+
+    throw new HttpError(404, 'Không tìm thấy API');
+  }
+
   async function handleGuest(req, url, method, db) {
     const path = url.pathname;
+    const hasBep = !!(await db.get("SELECT to_regclass('public.bep_tables') AS t"))?.t;
+    if (!hasBep) {
+      const hasHubBr = await db.get("SELECT to_regclass('public.hub_branches') AS t");
+      const branches = hasHubBr?.t
+        ? await db.all('SELECT id, name, address FROM hub_branches WHERE active = 1 ORDER BY id')
+        : [{ id: 1, name: 'Kẻng BBQ Quận 1', address: '' }];
+      return await handleGuestPreview(req, url, method, branches);
+    }
 
     // GET /api/tables -> danh sách bàn theo chi nhánh cho trang chủ /menu/
     if (method === 'GET' && path === '/api/tables') {

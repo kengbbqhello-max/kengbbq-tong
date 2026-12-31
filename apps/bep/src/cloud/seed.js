@@ -2,6 +2,71 @@
 import { MENU_CATEGORIES, MENU_ITEMS } from '../shared/menu-data.js';
 import { getDefaultModifiers, getDefaultUpsellSlugs, getBusinessDate } from '../shared/modifiers.js';
 
+let cachedStaticPreview = null;
+export function getStaticPreviewCatalog() {
+  if (cachedStaticPreview) return cachedStaticPreview;
+  const categories = MENU_CATEGORIES.map((c, idx) => ({
+    id: idx + 1,
+    slug: c.slug,
+    name: c.name,
+    sort_order: c.sort_order ?? idx + 1,
+  }));
+  const catIdBySlug = new Map(categories.map(c => [c.slug, c.id]));
+  let nextVarId = 1;
+  const variantById = new Map();
+  const items = MENU_ITEMS.map((it, idx) => {
+    const itemId = idx + 1;
+    const catId = catIdBySlug.get(it.category_slug) || 1;
+    const modifiers = getDefaultModifiers(it.category_slug, !!it.is_combo);
+    const upsells = getDefaultUpsellSlugs(it.category_slug);
+    const variants = (it.variants || []).map((v, vIdx) => {
+      const vid = nextVarId++;
+      const row = {
+        id: vid,
+        item_id: itemId,
+        label: v.label || 'Tiêu chuẩn',
+        price_vnd: Number(v.price_vnd) || 0,
+        sku: v.sku || `SKU-${vid}`,
+        in_stock: true,
+        sort_order: v.sort_order || vIdx + 1,
+      };
+      variantById.set(vid, { ...row, item_name: it.name, station: it.station || 'bep_nuong', modifier_groups: modifiers });
+      return row;
+    });
+    return {
+      id: itemId,
+      category_id: catId,
+      slug: it.slug,
+      name: it.name,
+      badge: it.badge || '',
+      description: it.description || '',
+      photo: it.photo || '',
+      station: it.station || 'bep_nuong',
+      is_combo: !!it.is_combo,
+      in_stock: true,
+      modifier_groups: modifiers,
+      upsell_slugs: upsells,
+      sort_order: it.sort_order || idx + 1,
+      variants,
+    };
+  });
+  const tables = Array.from({ length: 8 }, (_, idx) => {
+    const n = idx + 1;
+    const code = `B${String(n).padStart(2, '0')}`;
+    return {
+      id: n,
+      branch_id: 1,
+      table_code: code,
+      name: `Bàn ${String(n).padStart(2, '0')}`,
+      area: n <= 4 ? 'Tầng trệt' : 'Sân thượng',
+      qr_token: `cn1-${code.toLowerCase()}`,
+      is_open: false,
+    };
+  });
+  cachedStaticPreview = { menu: { categories, items }, tables, variantById };
+  return cachedStaticPreview;
+}
+
 export async function seedMenuCatalog(db, { tablesPerBranch = 8 } = {}) {
   // 1. Seed categories
   const catIdBySlug = new Map();
